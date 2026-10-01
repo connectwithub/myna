@@ -14,7 +14,7 @@ import {
 import { classifyOutcome } from './outcome.js';
 import { isFinalAttempt } from './queue/attempts.js';
 import type { JobResult } from './queue/queue.js';
-import type { CampaignStore, RecipientUpdate } from './store/store.js';
+import type { RecipientUpdate, UpdateRecipientResult } from './store/store.js';
 import type { HaltReason, OutcomeDecision, RecipientRecord, RunState } from './types.js';
 
 /** The waits and limits of the send step. */
@@ -127,7 +127,6 @@ export function limitPauseMs(limitPauses: number, retryAfterMs: number | undefin
  */
 export const createSendStep: SendStepFactory = (deps) => new CampaignSendStep(deps);
 
-type Change = NonNullable<Awaited<ReturnType<CampaignStore['updateRecipient']>>>;
 type Update = Omit<RecipientUpdate, 'campaignId' | 'runAttempt' | 'key'>;
 
 /** Why a recipient changed: the decision on the send's error, and the error. */
@@ -296,7 +295,11 @@ class CampaignSendStep implements SendStep {
   }
 
   /** Write a change to the recipient and report it. `null` when the store refused it. */
-  async #record(input: SendStepInput, update: Update, cause?: Cause): Promise<Change | null> {
+  async #record(
+    input: SendStepInput,
+    update: Update,
+    cause?: Cause,
+  ): Promise<UpdateRecipientResult | null> {
     const { campaign, job } = input;
     const change = await this.#write({
       ...update,
@@ -319,7 +322,7 @@ class CampaignSendStep implements SendStep {
   }
 
   /** `updateRecipient`, tried again on a throw. */
-  async #write(update: RecipientUpdate): Promise<Change | null> {
+  async #write(update: RecipientUpdate): Promise<UpdateRecipientResult | null> {
     const { writeRetries, writeRetryDelayMs } = SEND_STEP_DEFAULTS;
     for (let retry = 0; ; retry += 1) {
       try {

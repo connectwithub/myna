@@ -27,7 +27,7 @@ import type {
   CampaignRunnerOptions,
   CloseOptions,
   ListRecipientsOptions,
-  RecipientRecord,
+  ListRecipientsResult,
   RunState,
   StatusUpdate,
 } from './types.js';
@@ -76,21 +76,22 @@ export class CampaignRunner {
     const { store, queue } = options;
     const hooks: HookContext = { hooks: resolved.hooks, timeoutMs: resolved.hookTimeoutMs };
     const report = (event: Parameters<typeof reportError>[1]) => reportError(hooks, event);
+    const limiter = RUNNER_PARTS.limiter({
+      bucket: options.bucket,
+      rateLimit: resolved.rateLimit,
+      report,
+    });
     this.#progress = new ProgressReporter({
       store,
       hooks,
       intervalMs: resolved.progressIntervalMs,
+      degraded: () => limiter.degraded === true,
     });
     const runs = createRunEvents(hooks, this.#progress);
     const recipients = withProgress(
       RUNNER_PARTS.recipientEvents({ options: resolved }),
       this.#progress,
     );
-    const limiter = RUNNER_PARTS.limiter({
-      bucket: options.bucket,
-      rateLimit: resolved.rateLimit,
-      report,
-    });
     const step = RUNNER_PARTS.sendStep({
       store,
       limiter,
@@ -191,12 +192,7 @@ export class CampaignRunner {
   async recipients(
     campaignId: string,
     options?: ListRecipientsOptions,
-  ): Promise<{
-    /** The records of this page. */
-    readonly recipients: ReadonlyArray<RecipientRecord>;
-    /** Pass as `cursor` for the next page; absent on the last page. */
-    readonly cursor?: string;
-  }> {
+  ): Promise<ListRecipientsResult> {
     const { store } = this.#ctx;
     if (!(await store.getCampaign(campaignId))) throw new CampaignNotFoundError(campaignId);
     return store.listRecipients(campaignId, options);

@@ -118,7 +118,9 @@ export interface RunState {
   /**
    * Rate-limit pauses in a row in this run attempt: one more on every
    * `pause-for-limit`, unchanged when a rate-limit pause ends by itself, and
-   * back to 0 when the run starts or is resumed by `resume()`.
+   * back to 0 on every send recorded `sent`, and when the run starts or is
+   * resumed by `resume()`. So it counts pauses without an accepted send between
+   * them.
    */
   readonly limitPauses: number;
   /**
@@ -292,6 +294,14 @@ export interface ListRecipientsOptions {
   readonly cursor?: string | undefined;
 }
 
+/** A page of recipients, from {@link CampaignRunner.recipients} and {@link CampaignStore.listRecipients}. */
+export interface ListRecipientsResult {
+  /** The records of this page, ordered by key. */
+  readonly recipients: ReadonlyArray<RecipientRecord>;
+  /** Pass as `cursor` for the next page; absent on the last page. */
+  readonly cursor?: string;
+}
+
 /**
  * A message status for {@link CampaignRunner.applyStatus}: `messageId`,
  * `status`, `timestamp`, and the optional `callbackData`, `errors` and
@@ -388,6 +398,13 @@ export interface ProgressEvent {
   readonly total?: number;
   /** The counters of the run attempt. */
   readonly counters: CampaignCounters;
+  /**
+   * True while this process paces its sends from the token bucket's
+   * in-process fallback, because the shared bucket (Redis) failed or missed
+   * its deadline. Sends go on at the fallback's reduced rate; `onError` was
+   * told once when the outage began.
+   */
+  readonly degraded: boolean;
 }
 
 /** A recipient's new state, for {@link CampaignHooks.onRecipientOutcome}. */

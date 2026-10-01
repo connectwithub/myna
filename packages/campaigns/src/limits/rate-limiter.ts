@@ -37,7 +37,8 @@ export function bucketSize(throughput: number): BucketSize {
  * `rateLimit.tenantThroughput` is set, from the tenant's (`tenant:{tenantId}`),
  * all or none. A 130429 blocks the number's bucket. The first degraded answer
  * after a healthy one (the shared bucket fell back to its in-process pacing) is
- * reported to `onError`; the next ones in the same outage are not.
+ * reported to `onError`; the next ones in the same outage are not. `degraded`
+ * tells whether the last answer was degraded, for progress events.
  */
 export const createRateLimiter: RateLimiterFactory = (deps): RateLimiter => {
   const { bucket, rateLimit, report } = deps;
@@ -87,6 +88,9 @@ export const createRateLimiter: RateLimiterFactory = (deps): RateLimiter => {
     },
     async block(phoneNumberId, durationMs) {
       await bucket.block(numberBucketKey(phoneNumberId), durationMs);
+    },
+    get degraded() {
+      return degraded;
     },
   };
 };

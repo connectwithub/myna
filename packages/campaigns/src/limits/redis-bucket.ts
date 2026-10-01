@@ -6,8 +6,13 @@ import { MemoryTokenBucket, type SizedBucket, sizedBuckets } from './memory-buck
 
 /** Options for {@link RedisTokenBucket}. */
 export interface RedisTokenBucketOptions {
-  /** An ioredis connection, or the options to open one. */
-  readonly connection: Redis | RedisOptions;
+  /**
+   * An ioredis connection, the options to open one, or a Redis URL. One
+   * connection can serve the store, the bucket and the queue. A connection the
+   * bucket opens is closed by {@link RedisTokenBucket.close}; one passed in is
+   * left to its owner. Its `keyPrefix` must be unset: use `prefix`.
+   */
+  readonly connection: Redis | RedisOptions | string;
   /** Prefix of every key. Default `myna:campaigns`. */
   readonly prefix?: string | undefined;
   /** How long one call may take before the bucket answers from its fallback, in ms. Default 250. */
@@ -127,8 +132,8 @@ const BLOCK = script(BLOCK_SCRIPT);
  * bucket answers from Redis again.
  *
  * Pass your own ioredis connection to share it with the store and the queue
- * and to control its lifetime. A connection opened from options stays open for
- * the life of the process.
+ * and to control its lifetime, or options or a URL for a connection of the
+ * bucket's own, which {@link RedisTokenBucket.close} closes.
  *
  * ```ts
  * const bucket = new RedisTokenBucket({ connection: redis });
@@ -136,6 +141,7 @@ const BLOCK = script(BLOCK_SCRIPT);
  */
 export class RedisTokenBucket implements TokenBucket {
   readonly #redis: Redis;
+  readonly #ownsConnection: boolean;
   readonly #keys: RedisKeys;
   readonly #timeoutMs: number;
   readonly #fraction: number;
@@ -146,7 +152,8 @@ export class RedisTokenBucket implements TokenBucket {
 
   /**
    * @throws {RangeError} when `timeoutMs` is not above 0, `fallbackFraction`
-   *   is not above 0 and at most 1, or the prefix is not valid.
+   *   is not above 0 and at most 1, the prefix is not valid, or the connection
+   *   has a `keyPrefix`.
    */
   constructor(options: RedisTokenBucketOptions) {
     const timeoutMs = options.timeoutMs ?? REDIS_BUCKET_DEFAULTS.timeoutMs;
@@ -160,9 +167,9 @@ export class RedisTokenBucket implements TokenBucket {
     this.#keys = redisKeys(options.prefix ?? DEFAULT_KEY_PREFIX);
     this.#timeoutMs = timeoutMs;
     this.#fraction = fraction;
-    this.#redis = isConnection(options.connection)
-      ? options.connection
-      : openConnection(options.connection);
+    const { redis, owned } = open(options.connection);
+    this.#redis = redis;
+    this.#ownsConnection = owned;
   }
 
   /**
@@ -219,6 +226,20 @@ export class RedisTokenBucket implements TokenBucket {
       this.#succeeded();
     } catch {
       this.#failed();
+    }
+  }
+
+  /**
+   * Close the connection, if the bucket opened it from options or a URL. A
+   * connection passed in is left open for its owner. Takes after this answer
+   * from the in-process fallback, `degraded`.
+   */
+  async close(): Promise<void> {
+    if (!this.#ownsConnection || this.#redis.status === 'end') return;
+    try {
+      await this.#redis.quit();
+    } catch {
+      this.#redis.disconnect();
     }
   }
 
@@ -296,14 +317,24 @@ export class RedisTokenBucket implements TokenBucket {
   }
 }
 
+/** Take the connection given, or open one from options or a URL. */
+function open(connection: Redis | RedisOptions | string): { redis: Redis; owned: boolean } {
+  if (typeof connection !== 'string' && isConnection(connection)) {
+    if (connection.options?.keyPrefix) throw keyPrefixError();
+    return { redis: connection, owned: false };
+  }
+  if (typeof connection !== 'string' && connection.keyPrefix) throw keyPrefixError();
+  const redis = typeof connection === 'string' ? new Redis(connection) : new Redis(connection);
+  // Failures reach the bucket through the calls that hit them, and it falls back.
+  redis.on('error', () => {});
+  return { redis, owned: true };
+}
+
 /** True for an ioredis connection (or anything that runs scripts like one), false for options. */
 function isConnection(value: Redis | RedisOptions): value is Redis {
   return typeof (value as { evalsha?: unknown }).evalsha === 'function';
 }
 
-/** Open a connection from options. Its errors surface through the calls that fail, not as events. */
-function openConnection(options: RedisOptions): Redis {
-  const redis = new Redis(options);
-  redis.on('error', () => {});
-  return redis;
+function keyPrefixError(): RangeError {
+  return new RangeError('The connection has a keyPrefix; give the bucket a prefix instead');
 }

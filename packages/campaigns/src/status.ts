@@ -198,6 +198,18 @@ export function nextFailureStreak(
   return streak;
 }
 
+/**
+ * The run's `limitPauses` after a send-side recipient change that took effect:
+ * 0 for `sent`, since an accepted send ends a run of rate-limit pauses;
+ * unchanged for anything else.
+ */
+export function nextLimitPauses(
+  limitPauses: number,
+  change: Pick<RecipientUpdate, 'state'>,
+): number {
+  return change.state === 'sent' ? 0 : limitPauses;
+}
+
 /** Recipients still pending: `queued − (sent + failed + unknown + skipped)`. */
 export function pendingOf(counters: CampaignCounters): number {
   return counters.queued - counters.sent - counters.failed - counters.unknown - counters.skipped;

@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type * as Campaigns from '../src/index.js';
+import * as runtime from '../src/index.js';
 
 // The published surface. Adding or removing an export is a deliberate change:
 // update these lists in the same commit, with a changeset.
@@ -69,6 +70,11 @@ type TypeExports = [
   Campaigns.RunTransition,
   Campaigns.RecipientUpdate,
   Campaigns.ClaimResult,
+  Campaigns.EnqueueRecipientsResult,
+  Campaigns.FinishPassResult,
+  Campaigns.UpdateRecipientResult,
+  Campaigns.StoreApplyStatusResult,
+  Campaigns.ListRecipientsResult,
   Campaigns.CampaignQueue,
   Campaigns.CampaignJob,
   Campaigns.JobSpec,
@@ -94,9 +100,62 @@ describe('public API', () => {
     expect(RUNTIME_EXPORTS).toEqual([...RUNTIME_EXPORTS].sort());
   });
 
-  it('lists 18 runtime and 45 type-only exports', () => {
+  it('lists 18 runtime and 50 type-only exports', () => {
     expect(RUNTIME_EXPORTS).toHaveLength(18);
-    expectTypeOf<TypeExports['length']>().toEqualTypeOf<45>();
+    expectTypeOf<TypeExports['length']>().toEqualTypeOf<50>();
+  });
+
+  it('gives each class exactly its listed public methods', () => {
+    const store = [
+      'activeCampaigns',
+      'applyStatus',
+      'claimRecipient',
+      'createCampaign',
+      'dueScheduled',
+      'enqueueRecipients',
+      'finishPass',
+      'getCampaign',
+      'getCounters',
+      'listRecipients',
+      'purge',
+      'staleClaims',
+      'transitionRun',
+      'updateRecipient',
+    ];
+    const queue = ['add', 'close', 'every', 'process'];
+    const bucket = ['block', 'take'];
+    const expected: Record<string, ReadonlyArray<string>> = {
+      CampaignRunner: [
+        'applyStatus',
+        'cancel',
+        'close',
+        'create',
+        'get',
+        'pause',
+        'purge',
+        'recipients',
+        'resume',
+        'run',
+        'start',
+      ],
+      MemoryCampaignStore: store,
+      // A Redis-backed class closes the connection it opened itself.
+      RedisCampaignStore: [...store, 'close'],
+      MemoryCampaignQueue: [...queue, 'idle', 'stall'],
+      BullMqCampaignQueue: queue,
+      MemoryTokenBucket: bucket,
+      RedisTokenBucket: [...bucket, 'close'],
+    };
+    for (const [name, methods] of Object.entries(expected)) {
+      const prototype = (runtime as unknown as Record<string, { prototype: object }>)[name]
+        ?.prototype as object;
+      const own = Object.getOwnPropertyNames(prototype).filter((n) => n !== 'constructor');
+      expect(own.sort(), name).toEqual([...methods].sort());
+    }
+  });
+
+  it('reports a degraded bucket in progress events', () => {
+    expectTypeOf<Campaigns.ProgressEvent['degraded']>().toEqualTypeOf<boolean>();
   });
 
   it('exports the listed types', () => {

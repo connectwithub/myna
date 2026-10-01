@@ -7,13 +7,15 @@ import type { CampaignJob, CampaignQueue, JobResult, JobSpec } from './queue.js'
 /** Options for {@link BullMqCampaignQueue}. */
 export interface BullMqCampaignQueueOptions {
   /**
-   * A Redis URL, an ioredis connection, or the options to open one. One
-   * connection can serve the store, the bucket and the queue. A connection
-   * given here is shared, not closed by the queue; a worker needs it opened
-   * with `maxRetriesPerRequest: null`, and BullMQ opens its own blocking
-   * connection from it.
+   * An ioredis connection, the options to open one, or a Redis URL. One
+   * connection can serve the store, the bucket and the queue. A connection the
+   * queue opens (with `maxRetriesPerRequest: null`, as a worker needs) is
+   * closed by {@link BullMqCampaignQueue.close}; one passed in is left to its
+   * owner, and must itself have `maxRetriesPerRequest: null` for a worker.
+   * BullMQ opens its own blocking connection from it. Its `keyPrefix` must be
+   * unset: use `prefix`.
    */
-  readonly connection: string | Redis | RedisOptions;
+  readonly connection: Redis | RedisOptions | string;
   /** The BullMQ queue name. Default `myna-campaigns`. No `:`. */
   readonly queueName?: string | undefined;
   /** BullMQ's key prefix: every key of the queue starts with `{prefix}:{queueName}:`. Default BullMQ's own, `bull`. */
@@ -67,17 +69,32 @@ function backoff(attemptsMade: number, _type?: string, error?: Error): number {
 export class BullMqCampaignQueue implements CampaignQueue {
   readonly #name: string;
   readonly #prefix: string | undefined;
-  readonly #source: string | Redis | RedisOptions;
+  readonly #source: Redis | RedisOptions | string;
   #owned: Redis | undefined;
   #queue: Queue | undefined;
   #worker: Worker | undefined;
   #closing: Promise<void> | undefined;
   readonly #active = new Set<Promise<void>>();
 
-  /** @throws {RangeError} when the queue name is empty or holds `:`. */
+  /**
+   * Build a queue on a connection. Nothing connects until the first call.
+   *
+   * @throws {RangeError} when the queue name is empty or holds `:`, or the
+   *   connection has a `keyPrefix`.
+   */
   constructor(options: BullMqCampaignQueueOptions) {
     const name = options.queueName ?? DEFAULT_QUEUE_NAME;
     if (name === '' || name.includes(':')) throw new RangeError(`Invalid queue name: ${name}`);
+    const { connection } = options;
+    const keyPrefix =
+      typeof connection === 'string'
+        ? undefined
+        : isConnection(connection)
+          ? connection.options?.keyPrefix
+          : connection.keyPrefix;
+    if (keyPrefix) {
+      throw new RangeError('The connection has a keyPrefix; give the queue a prefix instead');
+    }
     this.#name = name;
     this.#prefix = options.prefix;
     this.#source = options.connection;
@@ -221,13 +238,21 @@ export class BullMqCampaignQueue implements CampaignQueue {
    */
   #connection(): Redis {
     const source = this.#source;
-    if (source instanceof Redis) return source;
+    if (typeof source !== 'string' && isConnection(source)) return source;
     this.#owned ??=
       typeof source === 'string'
         ? new Redis(source, { maxRetriesPerRequest: null })
         : new Redis({ ...source, maxRetriesPerRequest: null });
     return this.#owned;
   }
+}
+
+/** True for an ioredis connection, false for options. */
+function isConnection(value: Redis | RedisOptions): value is Redis {
+  return (
+    typeof (value as Redis).duplicate === 'function' &&
+    typeof (value as Redis).sendCommand === 'function'
+  );
 }
 
 /** Whether every promise settles within `timeoutMs`. */

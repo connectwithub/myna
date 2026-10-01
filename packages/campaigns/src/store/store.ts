@@ -4,6 +4,7 @@ import type {
   CampaignCounters,
   HaltReason,
   ListRecipientsOptions,
+  ListRecipientsResult,
   RecipientRecord,
   RecipientState,
   RunState,
@@ -103,15 +104,18 @@ export type RunTransition =
  * | `unknown` | `sending` |
  * | `skipped` | no record, `queued`, `retrying` |
  *
- * In the same step, the run's `failureStreak` changes when the update is for
- * the run's current attempt:
+ * In the same step, the run's `failureStreak` and `limitPauses` change when
+ * the update is for the run's current attempt:
  *
- * | Update | `failureStreak` |
- * |---|---|
- * | `failed` with `countsTowardBreaker: true` | + 1 |
- * | `failed` without it | unchanged |
- * | `sent` | 0 |
- * | `retrying`, `unknown`, `skipped` | unchanged |
+ * | Update | `failureStreak` | `limitPauses` |
+ * |---|---|---|
+ * | `failed` with `countsTowardBreaker: true` | + 1 | unchanged |
+ * | `failed` without it | unchanged | unchanged |
+ * | `sent` | 0 | 0 |
+ * | `retrying`, `unknown`, `skipped` | unchanged | unchanged |
+ *
+ * So both count failures in a row: a send Meta accepted ends the streak of
+ * breaker failures and the streak of rate-limit pauses.
  */
 export interface RecipientUpdate {
   /** The campaign id. */
@@ -143,6 +147,56 @@ export interface RecipientUpdate {
    * unchanged. Default false.
    */
   readonly countsTowardBreaker?: boolean | undefined;
+}
+
+/** The answer to {@link CampaignStore.enqueueRecipients}. */
+export interface EnqueueRecipientsResult {
+  /** The keys to add a send job for: the new ones and the `queued` or `retrying` ones. */
+  readonly keys: ReadonlyArray<string>;
+  /** How many of them are new to the run attempt. */
+  readonly created: number;
+}
+
+/** The answer to {@link CampaignStore.finishPass}. */
+export interface FinishPassResult {
+  /**
+   * The recipients this call moved to `skipped` (`not_in_audience`): each
+   * record after the change, with the state it had before (`queued` or
+   * `retrying`), so the caller can report the changes.
+   */
+  readonly skipped: ReadonlyArray<{
+    /** The state before the change. */
+    readonly previous: RecipientState;
+    /** The record after the change. */
+    readonly record: RecipientRecord;
+  }>;
+  /** The run, when this call completed it. */
+  readonly completed?: RunState;
+}
+
+/** The answer to {@link CampaignStore.updateRecipient}, when the change applied. */
+export interface UpdateRecipientResult {
+  /** The record after the change. */
+  readonly record: RecipientRecord;
+  /** The state before the change, `null` when there was no record. */
+  readonly previous: RecipientState | null;
+  /** The run's `failureStreak` after the change. */
+  readonly failureStreak: number;
+  /** The run, when this change completed it. */
+  readonly completed?: RunState;
+}
+
+/**
+ * The answer to {@link CampaignStore.applyStatus}: the runner's
+ * {@link ApplyStatusResult}, plus what the runner needs to report the change.
+ */
+export interface StoreApplyStatusResult extends ApplyStatusResult {
+  /** The recipient's state before the status, when found. */
+  readonly previous?: RecipientState;
+  /** The record after the status, when found. */
+  readonly record?: RecipientRecord;
+  /** The run, when this status completed it. */
+  readonly completed?: RunState;
 }
 
 /**
@@ -236,17 +290,13 @@ export interface CampaignStore {
     runAttempt: number,
     pass: number,
     keys: ReadonlyArray<string>,
-  ): Promise<{
-    /** The keys to add a send job for: the new ones and the `queued` or `retrying` ones. */
-    readonly keys: ReadonlyArray<string>;
-    /** How many of them are new to the run attempt. */
-    readonly created: number;
-  } | null>;
+  ): Promise<EnqueueRecipientsResult | null>;
 
   /**
    * End a pass: every `queued` or `retrying` record that this pass did not
    * stamp becomes `skipped` (`not_in_audience`), the pass is marked finished,
-   * and the run completes if nothing is pending.
+   * and the run completes if nothing is pending. The answer lists the records
+   * it skipped, with their state before, ordered by key.
    *
    * Returns `null`, writing nothing, unless the run is `running`, `paused` or
    * `halted` in this run attempt and pass.
@@ -255,12 +305,7 @@ export interface CampaignStore {
     campaignId: string,
     runAttempt: number,
     pass: number,
-  ): Promise<{
-    /** The keys this call moved to `skipped`. */
-    readonly skipped: ReadonlyArray<string>;
-    /** The run, when this call completed it. */
-    readonly completed?: RunState;
-  } | null>;
+  ): Promise<FinishPassResult | null>;
 
   /** Move a recipient from `queued` or `retrying` to `sending`, stamping `claimedAt`. See {@link ClaimResult}. */
   claimRecipient(campaignId: string, runAttempt: number, key: string): Promise<ClaimResult>;
@@ -270,16 +315,7 @@ export interface CampaignStore {
    * deltas and the completion check. Returns `null`, writing nothing, when the
    * change is not allowed from the current state or a guard does not match.
    */
-  updateRecipient(update: RecipientUpdate): Promise<{
-    /** The record after the change. */
-    readonly record: RecipientRecord;
-    /** The state before the change, `null` when there was no record. */
-    readonly previous: RecipientState | null;
-    /** The run's `failureStreak` after the change. */
-    readonly failureStreak: number;
-    /** The run, when this change completed it. */
-    readonly completed?: RunState;
-  } | null>;
+  updateRecipient(update: RecipientUpdate): Promise<UpdateRecipientResult | null>;
 
   /**
    * Apply a status webhook. The recipient is found by the callback data, or
@@ -290,16 +326,7 @@ export interface CampaignStore {
    * that name a campaign or run attempt the store does not hold, are ignored
    * without a write.
    */
-  applyStatus(update: StatusUpdate): Promise<
-    ApplyStatusResult & {
-      /** The recipient's state before the status, when found. */
-      readonly previous?: RecipientState;
-      /** The record after the status, when found. */
-      readonly record?: RecipientRecord;
-      /** The run, when this status completed it. */
-      readonly completed?: RunState;
-    }
-  >;
+  applyStatus(update: StatusUpdate): Promise<StoreApplyStatusResult>;
 
   /** The counters of the campaign's current run attempt, or `undefined` for an unknown campaign. */
   getCounters(campaignId: string): Promise<CampaignCounters | undefined>;
@@ -308,12 +335,7 @@ export interface CampaignStore {
   listRecipients(
     campaignId: string,
     options?: ListRecipientsOptions,
-  ): Promise<{
-    /** The records of this page. */
-    readonly recipients: ReadonlyArray<RecipientRecord>;
-    /** Pass as `cursor` for the next page; absent on the last page. */
-    readonly cursor?: string;
-  }>;
+  ): Promise<ListRecipientsResult>;
 
   /** Recipients of the current run attempt that have been `sending` since before `claimedBefore`. */
   staleClaims(

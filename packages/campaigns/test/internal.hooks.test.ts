@@ -7,6 +7,7 @@ const progress = {
   runAttempt: 1,
   status: 'running' as const,
   counters: { queued: 0, sent: 0, delivered: 0, read: 0, failed: 0, unknown: 0, skipped: 0 },
+  degraded: false,
 };
 
 function context(hooks: CampaignHooks, timeoutMs = 50) {

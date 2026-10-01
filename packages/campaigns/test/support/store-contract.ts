@@ -489,7 +489,14 @@ export function describeStoreContract(name: string, factory: StoreFactory): void
 
         const ended = await store.finishPass('c1', 1, 2);
 
-        expect([...(ended?.skipped ?? [])].sort()).toEqual(['queued', 'retrying']);
+        expect(ended?.skipped).toEqual([
+          { previous: 'queued', record: await recordOf('c1', 'queued') },
+          { previous: 'retrying', record: await recordOf('c1', 'retrying') },
+        ]);
+        expect(ended?.skipped.map(({ record }) => record)).toMatchObject([
+          { key: 'queued', state: 'skipped', reason: 'not_in_audience', pass: 1 },
+          { key: 'retrying', state: 'skipped', reason: 'not_in_audience', pass: 1 },
+        ]);
         expect(await recordOf('c1', 'queued')).toMatchObject({
           state: 'skipped',
           reason: 'not_in_audience',
@@ -497,6 +504,31 @@ export function describeStoreContract(name: string, factory: StoreFactory): void
         expect(await recordOf('c1', 'queued-seen')).toMatchObject({ state: 'queued' });
         expect(await recordOf('c1', 'sending')).toMatchObject({ state: 'sending' });
         expectInvariants(await store.getCounters('c1'));
+      });
+
+      it('lists every record a pass skipped, in key order, with the state it had before', async () => {
+        await started('c1');
+        const keys = ['k3', 'k1', 'k2', 'k0'];
+        await store.enqueueRecipients('c1', 1, 1, keys);
+        await store.claimRecipient('c1', 1, 'k2');
+        await update('c1', 'k2', { state: 'retrying' });
+        await store.transitionRun('c1', { kind: 'pause' });
+        await store.transitionRun('c1', { kind: 'resume' });
+        await store.enqueueRecipients('c1', 1, 2, ['k0']);
+        const before = await store.getCounters('c1');
+
+        const ended = await store.finishPass('c1', 1, 2);
+
+        expect(ended?.skipped.map(({ previous, record }) => [record.key, previous])).toEqual([
+          ['k1', 'queued'],
+          ['k2', 'retrying'],
+          ['k3', 'queued'],
+        ]);
+        expect(await store.getCounters('c1')).toEqual({
+          ...before,
+          skipped: (before?.skipped ?? 0) + 3,
+        });
+        expect(await store.finishPass('c1', 1, 2)).toEqual({ skipped: [] });
       });
 
       it('refuses to end any pass but the current one', async () => {
@@ -677,6 +709,33 @@ export function describeStoreContract(name: string, factory: StoreFactory): void
         const sent = await update('c1', 'g', { state: 'sent', messageId: 'wamid.c1.g' });
         expect(sent?.failureStreak).toBe(0);
         expect((await store.getCampaign('c1'))?.run.failureStreak).toBe(0);
+      });
+
+      it('clears the run rate-limit pause count on a send recorded sent, and on nothing else', async () => {
+        await seeded('c1', ['a', 'b', 'c', 'd', 'e']);
+        const pauseAndEnd = async (resumeAt: number) => {
+          await store.transitionRun('c1', { kind: 'pause-for-limit', resumeAt });
+          return store.transitionRun('c1', { kind: 'end-limit-pause', resumeAt });
+        };
+        await pauseAndEnd(10);
+        expect((await pauseAndEnd(20))?.limitPauses).toBe(2);
+
+        await store.claimRecipient('c1', 1, 'a');
+        await update('c1', 'a', { state: 'retrying' });
+        await store.claimRecipient('c1', 1, 'b');
+        await update('c1', 'b', { state: 'failed', reason: 'rejected', countsTowardBreaker: true });
+        await store.claimRecipient('c1', 1, 'c');
+        await update('c1', 'c', { state: 'unknown', reason: 'delivery_unknown' });
+        await update('c1', 'd', { state: 'skipped', reason: 'cancelled' });
+        await store.applyStatus(status('c1', 'c', 'sent'));
+        expect((await store.getCampaign('c1'))?.run.limitPauses).toBe(2);
+
+        await store.claimRecipient('c1', 1, 'e');
+        await update('c1', 'e', { state: 'sent', messageId: 'wamid.c1.e' });
+        expect((await store.getCampaign('c1'))?.run.limitPauses).toBe(0);
+        expect(
+          await store.transitionRun('c1', { kind: 'pause-for-limit', resumeAt: 30 }),
+        ).toMatchObject({ status: 'paused', limitPauses: 1 });
       });
 
       it('moves a claimed recipient to sent with its message id and counts it', async () => {

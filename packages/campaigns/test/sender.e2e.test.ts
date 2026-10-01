@@ -20,6 +20,7 @@ import {
   type RecipientOutcomeEvent,
   type RunState,
   type RunStatus,
+  type TokenBucket,
 } from '../src/index.js';
 import {
   JOB_NAMES,
@@ -85,7 +86,32 @@ async function startDriver(options: DriverOptions = {}) {
   const graph = graphs[0] as FakeGraphApi;
   const store = new MemoryCampaignStore();
   const queue = new MemoryCampaignQueue();
-  const bucket = new MemoryTokenBucket();
+  // The bucket reads this clock once per take; `grants` keeps, per bucket key, the
+  // clock reading of every take it granted, and `blocks` every block it was asked for.
+  let lastReading = 0;
+  const clock = (): number => {
+    lastReading = Date.now();
+    return lastReading;
+  };
+  const grants = new Map<string, number[]>();
+  const blocks: Array<{ readonly key: string; readonly durationMs: number }> = [];
+  const memoryBucket = new MemoryTokenBucket({ now: clock });
+  const bucket: TokenBucket = {
+    take(request) {
+      const taken = memoryBucket.take(request);
+      const at = lastReading;
+      return taken.then((result) => {
+        if (result.granted) {
+          for (const { key } of request.buckets) grants.set(key, [...(grants.get(key) ?? []), at]);
+        }
+        return result;
+      });
+    },
+    block(key, durationMs) {
+      blocks.push({ key, durationMs });
+      return memoryBucket.block(key, durationMs);
+    },
+  };
   const errors: CampaignErrorEvent[] = [];
   const outcomes: RecipientOutcomeEvent[] = [];
   const runChanges: RunChange[] = [];
@@ -225,6 +251,11 @@ async function startDriver(options: DriverOptions = {}) {
     outcomes,
     runChanges,
     requests,
+    blocks,
+    /** The bucket clock's reading at every take granted from `key`. */
+    grantTimes(key: string): number[] {
+      return [...(grants.get(key) ?? [])];
+    },
     readRun,
     async start(
       id: string,
@@ -315,19 +346,37 @@ const metaFailure = (code: number, status = 400, retryAfterSeconds?: number) =>
   }) as const;
 
 describe('pacing', () => {
-  it('keeps every one-second window of accepted sends at or under the throughput', async () => {
-    const d = await startDriver({ throughput: 100 });
+  // The bucket is exact under its own clock, so the grants are checked by that clock:
+  // no window of one second grants more than capacity + refill, the throughput. The
+  // fake's clock sees the same pacing, give or take the sends that were in flight
+  // (at most one per worker slot) when a window opened.
+  const CONCURRENCY = 4;
+
+  it('keeps every one-second window of grants at or under the throughput', async () => {
+    const d = await startDriver({ throughput: 100, concurrency: CONCURRENCY });
     await d.warmUp();
     const started = Date.now();
     await d.start('c1', recipients(300));
     await d.waitForStatus('c1', 'completed');
     expect(Date.now() - started).toBeGreaterThanOrEqual(2800);
     expect(d.graph.accepted).toHaveLength(300);
-    expect(busiestWindow(acceptedTimes(d.graph))).toBeLessThanOrEqual(100);
+
+    const grants = d.grantTimes(`number:${d.graph.phoneNumberId}`);
+    expect(grants).toHaveLength(300);
+    // Capacity 10, then 90 per second: the last of 300 grants comes at least 290 / 90 s
+    // after the first.
+    expect((grants.at(-1) as number) - (grants[0] as number)).toBeGreaterThanOrEqual(3200);
+    expect(busiestWindow(grants)).toBeLessThanOrEqual(100);
+    expect(busiestWindow(acceptedTimes(d.graph))).toBeLessThanOrEqual(100 + CONCURRENCY);
   }, 15_000);
 
   it('keeps the numbers of one tenant within the tenant throughput together', async () => {
-    const d = await startDriver({ numbers: 2, throughput: 100, tenantThroughput: 50 });
+    const d = await startDriver({
+      numbers: 2,
+      throughput: 100,
+      tenantThroughput: 50,
+      concurrency: CONCURRENCY,
+    });
     await d.warmUp();
     const [first, second] = d.graphs as [FakeGraphApi, FakeGraphApi];
     const started = Date.now();
@@ -338,9 +387,13 @@ describe('pacing', () => {
     await d.waitForStatus('c1', 'completed');
     await d.waitForStatus('c2', 'completed');
     expect(Date.now() - started).toBeGreaterThanOrEqual(2400);
+
+    const grants = d.grantTimes('tenant:acme');
+    expect(grants).toHaveLength(120);
+    expect(busiestWindow(grants)).toBeLessThanOrEqual(50);
     const times = [...acceptedTimes(first), ...acceptedTimes(second)];
     expect(times).toHaveLength(120);
-    expect(busiestWindow(times)).toBeLessThanOrEqual(50);
+    expect(busiestWindow(times)).toBeLessThanOrEqual(50 + CONCURRENCY);
   }, 15_000);
 });
 
@@ -371,19 +424,27 @@ describe('rate-limit pauses', () => {
   );
 
   it('pauses longer each time without Retry-After, then halts at maxLimitPauses', async () => {
-    const d = await startDriver({ maxLimitPauses: 3 });
+    // One send at a time, so each 130429 meets the run as the previous pause left it.
+    const d = await startDriver({ maxLimitPauses: 3, concurrency: 1 });
     d.graph.failNext(metaFailure(130_429, 429), { times: 10_000 });
     await d.start('c1', recipients(50));
     await d.waitForStatus('c1', 'halted', 15_000);
 
-    const pauses = d.runChanges
-      .filter((c) => c.to === 'paused')
-      .map((c) => (c.run.resumeAt as number) - (c.run.pausedAt as number));
-    expect(pauses).toHaveLength(3);
-    expect(pauses[0]).toBeGreaterThanOrEqual(1000);
-    for (let i = 1; i < pauses.length; i += 1) {
-      expect(pauses[i]).toBeGreaterThanOrEqual(pauses[i - 1] as number);
+    // The bucket is blocked for 1 s, then twice as long after each pause in a row.
+    expect(d.blocks).toEqual([
+      { key: `number:${d.graph.phoneNumberId}`, durationMs: 1000 },
+      { key: `number:${d.graph.phoneNumberId}`, durationMs: 2000 },
+      { key: `number:${d.graph.phoneNumberId}`, durationMs: 4000 },
+    ]);
+    const paused = d.runChanges.filter((c) => c.to === 'paused');
+    expect(paused.map((c) => c.run.limitPauses)).toEqual([1, 2, 3]);
+    // Each pause is waited out before the next request, which brings the next pause.
+    for (let i = 1; i < paused.length; i += 1) {
+      expect((paused[i] as RunChange).at).toBeGreaterThanOrEqual(
+        (paused[i - 1] as RunChange).run.resumeAt as number,
+      );
     }
+    expect(d.requests).toHaveLength(3);
     expect(await d.readRun('c1')).toMatchObject({
       status: 'halted',
       haltReason: { kind: 'rate_limited' },
@@ -394,6 +455,38 @@ describe('rate-limit pauses', () => {
     expect(new Set(states)).toEqual(new Set(['queued', 'retrying']));
     expect(d.graph.accepted).toHaveLength(0);
   }, 20_000);
+
+  it('starts the pauses over at 1 s once Meta accepts a send between them', async () => {
+    let rearmed = false;
+    let graph: FakeGraphApi | undefined;
+    const d = await startDriver({
+      concurrency: 1,
+      hooks: {
+        onRecipientOutcome: (event) => {
+          if (event.state !== 'sent' || rearmed) return;
+          rearmed = true;
+          graph?.failNext(metaFailure(130_429, 429));
+        },
+      },
+    });
+    graph = d.graph;
+    d.graph.failNext(metaFailure(130_429, 429));
+    await d.start('c1', recipients(5));
+    await d.waitForStatus('c1', 'completed', 15_000);
+
+    expect(d.blocks.map((b) => b.durationMs)).toEqual([1000, 1000]);
+    const paused = d.runChanges.filter((c) => c.to === 'paused');
+    expect(paused.map((c) => c.run.limitPauses)).toEqual([1, 1]);
+    expect(d.graph.accepted).toHaveLength(5);
+    expect(d.statuses()).toEqual([
+      'running',
+      'paused',
+      'running',
+      'paused',
+      'running',
+      'completed',
+    ]);
+  }, 15_000);
 });
 
 describe('the pair limit', () => {

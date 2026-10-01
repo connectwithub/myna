@@ -44,13 +44,15 @@ export interface Summary {
   readonly failed: ReadonlyArray<{ readonly key: string; readonly code: number | undefined }>;
   /** Recipients that may or may not have the message. They are never resent. */
   readonly unknown: ReadonlyArray<string>;
+  /** How long the run took, from `create` to its end, in ms. The rate limit sets its floor. */
+  readonly elapsedMs: number;
 }
 
 /** Options for {@link main}. */
 export interface MainOptions {
-  /** How many recipients to send to. At least 25. Default 200. */
+  /** How many recipients to send to. At least 25. Default 40. */
   readonly recipients?: number;
-  /** The number's throughput in messages per second. Default 100. */
+  /** The number's throughput in messages per second. Default 20, low enough to see the pacing. */
   readonly throughput?: number;
   /** Where progress and the summary go. Default `console.log`. */
   readonly log?: (line: string) => void;
@@ -73,7 +75,7 @@ function handled(counters: CampaignCounters): number {
 
 /** Run the campaign and return what happened. */
 export async function main(options: MainOptions = {}): Promise<Summary> {
-  const { recipients = 200, throughput = 100, log = console.log } = options;
+  const { recipients = 40, throughput = 20, log = console.log } = options;
   if (recipients < 25) throw new RangeError('recipients must be at least 25');
 
   const graph = await startFakeGraphApi();
@@ -120,6 +122,7 @@ export async function main(options: MainOptions = {}): Promise<Summary> {
 
   try {
     await runner.run();
+    const started = Date.now();
     await runner.create({
       id: CAMPAIGN_ID,
       phoneNumberId: graph.phoneNumberId,
@@ -127,6 +130,7 @@ export async function main(options: MainOptions = {}): Promise<Summary> {
       audience: { list: 'everyone' },
     });
     while ((await runner.get(CAMPAIGN_ID))?.run.status === 'running') await sleep(50);
+    const elapsedMs = Date.now() - started;
 
     // Meta reports delivery and reads by status webhook. Here the statuses are made up
     // from the messages the fake accepted, with the same fields a webhook carries.
@@ -163,9 +167,14 @@ export async function main(options: MainOptions = {}): Promise<Summary> {
       released,
       failed,
       unknown,
+      elapsedMs,
     };
     log('');
     log(`Campaign ${CAMPAIGN_ID}: ${summary.status}`);
+    log(
+      `${recipients} recipients in ${(elapsedMs / 1000).toFixed(1)} s, ` +
+        `paced at ${throughput} messages per second.`,
+    );
     for (const [name, count] of Object.entries(counters)) log(`  ${name.padEnd(10)}${count}`);
     log(`Meta accepted ${summary.accepted} messages; charged ${charged}, released ${released}.`);
     for (const { key, code } of failed) log(`Failed: ${key}, Meta error ${code}.`);

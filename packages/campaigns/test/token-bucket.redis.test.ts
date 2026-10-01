@@ -188,7 +188,10 @@ describeWithRedis('RedisTokenBucket', () => {
     };
     await Promise.all(limiters.flatMap((limiter) => [worker(limiter), worker(limiter)]));
     expect(Date.now() - started).toBeGreaterThanOrEqual(2800);
-    expect(busiestWindow(times.slice(0, 300))).toBeLessThanOrEqual(100);
+    // Redis grants at most 100 in any second of its clock. A grant is seen here when its
+    // reply arrives, so a window of this clock may also hold the grants that were on their
+    // way when it opened: at most one per worker.
+    expect(busiestWindow(times.slice(0, 300))).toBeLessThanOrEqual(100 + 4);
   }, 15_000);
 
   it('fails closed when its connection is closed', async () => {
@@ -244,6 +247,36 @@ describeWithRedis('RedisTokenBucket', () => {
     const result = await bucket.take(request);
     expect(result).toMatchObject({ granted: false, degraded: true });
     expect(result.waitMs).toBeGreaterThan(2500);
+  });
+
+  it('opens its own connection from a URL or options, and closes it', async () => {
+    const { url, prefix } = scope();
+    const { hostname, port } = new URL(url);
+    for (const connection of [url, { host: hostname, port: Number(port || 6379) }]) {
+      const bucket = new RedisTokenBucket({ connection, prefix });
+      expect(await bucket.take(one(NUMBER, 10, 90))).toMatchObject({
+        granted: true,
+        degraded: false,
+      });
+      await bucket.close();
+      await bucket.close();
+      // Closed, it still paces, from the in-process fallback.
+      expect(await bucket.take(one(NUMBER, 10, 90))).toMatchObject({ degraded: true });
+    }
+  });
+
+  it('leaves a connection it was given open when it closes', async () => {
+    const connection = scope().connect();
+    const bucket = bucketOn(connection);
+    expect(await bucket.take(one(NUMBER, 10, 90))).toMatchObject({ degraded: false });
+    await bucket.close();
+    expect(connection.status).toBe('ready');
+    expect(await bucket.take(one(NUMBER, 10, 90))).toMatchObject({ degraded: false });
+  });
+
+  it('refuses a connection with a keyPrefix', () => {
+    const prefixed = scope().connect({ keyPrefix: 'x:' });
+    expect(() => bucketOn(prefixed)).toThrow(RangeError);
   });
 
   it('loads its scripts again after Redis forgets them', async () => {

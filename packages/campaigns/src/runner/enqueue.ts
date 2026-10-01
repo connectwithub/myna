@@ -28,7 +28,7 @@ import { isFinalAttempt, normaliseAttempts } from '../queue/attempts.js';
 import type { CampaignJob, JobResult, JobSpec } from '../queue/queue.js';
 import { CampaignIdSchema, CampaignRecipientSchema } from '../schemas.js';
 import { pendingOf } from '../status.js';
-import type { Audience, Campaign, CampaignRecipient, RecipientRecord } from '../types.js';
+import type { Audience, Campaign, CampaignRecipient } from '../types.js';
 import {
   DONE,
   deferForClose,
@@ -411,53 +411,12 @@ async function finishPass(
   campaign: Campaign,
   data: EnqueueJobData,
 ): Promise<void> {
-  const earlier = await pendingFromEarlierPasses(ctx, data);
   const result = await ctx.store.finishPass(data.campaignId, data.runAttempt, data.pass);
   if (!result) return;
-  const now = Date.now();
-  for (const key of result.skipped) {
-    const before = earlier.get(key);
-    const record: RecipientRecord = {
-      ...(before ?? {
-        campaignId: data.campaignId,
-        runAttempt: data.runAttempt,
-        key,
-        pass: data.pass - 1,
-      }),
-      state: 'skipped',
-      reason: 'not_in_audience',
-      updatedAt: now,
-    };
-    await ctx.recipients.changed({
-      campaign,
-      previous: before?.state ?? 'retrying',
-      record,
-      source: 'run',
-    });
+  for (const { previous, record } of result.skipped) {
+    await ctx.recipients.changed({ campaign, previous, record, source: 'run' });
   }
   if (result.completed) await ctx.runs.changed(data.campaignId, 'running', result.completed);
-}
-
-/** The `queued` and `retrying` records an earlier pass stamped: the ones the end of this pass may skip. */
-async function pendingFromEarlierPasses(
-  ctx: RunnerContext,
-  data: EnqueueJobData,
-): Promise<Map<string, RecipientRecord>> {
-  const found = new Map<string, RecipientRecord>();
-  if (data.pass <= 1) return found;
-  let cursor: string | undefined;
-  do {
-    const page = await ctx.store.listRecipients(data.campaignId, {
-      states: ['queued', 'retrying'],
-      limit: 1000,
-      cursor,
-    });
-    for (const record of page.recipients) {
-      if (record.pass < data.pass) found.set(record.key, record);
-    }
-    cursor = page.cursor;
-  } while (cursor !== undefined);
-  return found;
 }
 
 /**

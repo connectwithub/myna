@@ -336,6 +336,12 @@ export interface RateLimiter {
   take(target: LimitTarget): Promise<TakeResult>;
   /** Grant nothing for this phone number for `durationMs`, after a 130429. */
   block(phoneNumberId: string, durationMs: number): Promise<void>;
+  /**
+   * Whether the last take was answered by the bucket's in-process fallback
+   * (`degraded`), because the shared bucket failed. Reported in progress
+   * events; absent means false.
+   */
+  readonly degraded?: boolean | undefined;
 }
 
 /** What a rate limiter is built from. */

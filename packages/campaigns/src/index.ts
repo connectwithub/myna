@@ -22,7 +22,16 @@ export { CampaignInputSchema, CampaignRecipientSchema, StatusUpdateSchema } from
 export { reduceStatus } from './status.js';
 export { MemoryCampaignStore } from './store/memory.js';
 export { RedisCampaignStore, type RedisCampaignStoreOptions } from './store/redis.js';
-export type { CampaignStore, ClaimResult, RecipientUpdate, RunTransition } from './store/store.js';
+export type {
+  CampaignStore,
+  ClaimResult,
+  EnqueueRecipientsResult,
+  FinishPassResult,
+  RecipientUpdate,
+  RunTransition,
+  StoreApplyStatusResult,
+  UpdateRecipientResult,
+} from './store/store.js';
 export type {
   ApplyStatusResult,
   Audience,
@@ -39,6 +48,7 @@ export type {
   CloseOptions,
   HaltReason,
   ListRecipientsOptions,
+  ListRecipientsResult,
   MemoryCampaignStoreOptions,
   MemoryTokenBucketOptions,
   OutcomeDecision,

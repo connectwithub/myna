@@ -2,7 +2,7 @@
   "name": "@mynakit/example-campaign-quickstart",
   "version": "0.0.0",
   "private": true,
-  "description": "Runs a 200-recipient WhatsApp campaign against the fake Graph API, with no Meta account and no Redis",
+  "description": "Runs a 40-recipient WhatsApp campaign against the fake Graph API, with no Meta account and no Redis",
   "license": "MIT",
   "type": "module",
   "engines": {

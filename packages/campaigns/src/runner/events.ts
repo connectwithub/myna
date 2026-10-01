@@ -3,6 +3,8 @@
  * process makes, followed by a progress call; between run changes, progress is
  * reported at most once per campaign per `progressIntervalMs`, with a last
  * call at the end of the interval so the final counters of a burst are seen.
+ * Each progress call says whether the process paces from the bucket's
+ * fallback (`degraded`), as the rate limiter last found it.
  */
 import type { RecipientEvents, RunEvents } from '../internal/contracts.js';
 import { callHook, type HookContext, reportError } from '../internal/hooks.js';
@@ -19,6 +21,8 @@ export interface ProgressReporterDeps {
   readonly hooks: HookContext;
   /** The shortest gap between two throttled calls for one campaign, in ms. */
   readonly intervalMs: number;
+  /** Whether this process paces sends from the bucket's fallback; false when not given. */
+  readonly degraded?: (() => boolean) | undefined;
 }
 
 /** Calls `onProgress`, throttled per campaign in this process. */
@@ -107,6 +111,7 @@ export class ProgressReporter {
         status: state.status,
         ...(state.total === undefined ? {} : { total: state.total }),
         counters,
+        degraded: this.#deps.degraded?.() ?? false,
       },
       campaignId,
     );

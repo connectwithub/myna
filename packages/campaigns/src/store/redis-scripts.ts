@@ -421,7 +421,10 @@ keep_expiry()
 return cjson.encode({ ok = true, keys = keys, created = created })
 `;
 
-/** End a pass. Args: the run attempt, the pass. */
+/**
+ * End a pass. Args: the run attempt, the pass. Answers with each record it
+ * skipped and the state it had before.
+ */
 const FINISH_PASS = `
 local a, pass = tonumber(arg(1)), tonumber(arg(2))
 local r = redis.call('HMGET', RUN, 'status', 'runAttempt', 'pass')
@@ -439,7 +442,7 @@ for _, state in ipairs(SENDABLE_LIST) do
       nxt.reason = 'not_in_audience'
       nxt.updatedAt = NOW
       save(a, rec, nxt)
-      skipped[#skipped + 1] = key
+      skipped[#skipped + 1] = { previous = rec.state, record = nxt }
     end
   end
 end
@@ -471,14 +474,16 @@ return cjson.encode({ outcome = 'claimed', record = nxt })
  * A send-side recipient change. Args: the run attempt, the key, the target
  * state, the `from` guard (a JSON array, `''` for no record; or `''` for no
  * guard), the `claimedAt` guard (or `''`), then the optional reason, error
- * (JSON), message id, message status and pass, and the failure-streak step
- * (`add`, `reset` or `keep`).
+ * (JSON), message id, message status and pass, the failure-streak step
+ * (`add`, `reset` or `keep`) and the limit-pauses step (`reset` or `keep`).
+ * Resetting `limitPauses` bumps the run's version, because run transitions
+ * compute it from a read of the run.
  */
 const UPDATE = `
 local a, key, target = tonumber(arg(1)), arg(2), arg(3)
 local from, claimed_at = arg(4), arg(5)
 local reason, err, message_id, message_status, pass = opt(arg(6)), opt(arg(7)), opt(arg(8)), opt(arg(9)), opt(arg(10))
-local streak = arg(11)
+local streak, pauses = arg(11), arg(12)
 local r = redis.call('HMGET', RUN, 'runAttempt', 'pass')
 if not r[1] or a < 1 or a > tonumber(r[1]) then return '{}' end
 local current_attempt = tonumber(r[1])
@@ -519,6 +524,10 @@ if a == current_attempt then
     redis.call('HSET', RUN, 'updatedAt', NOW_S)
   elseif streak == 'reset' and tonumber(redis.call('HGET', RUN, 'failureStreak')) ~= 0 then
     redis.call('HSET', RUN, 'failureStreak', '0', 'updatedAt', NOW_S)
+  end
+  if pauses == 'reset' and tonumber(redis.call('HGET', RUN, 'limitPauses')) ~= 0 then
+    redis.call('HSET', RUN, 'limitPauses', '0', 'updatedAt', NOW_S)
+    redis.call('HINCRBY', RUN, 'v', 1)
   end
 end
 local out = {

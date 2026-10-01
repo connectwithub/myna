@@ -1,3 +1,4 @@
+import { Redis } from 'ioredis';
 import { describe, expect, it } from 'vitest';
 import { BullMqCampaignQueue } from '../src/index.js';
 
@@ -8,6 +9,15 @@ describe('BullMqCampaignQueue without Redis', () => {
   it('refuses a queue name with ":" or none at all', () => {
     expect(() => new BullMqCampaignQueue({ ...nowhere, queueName: 'a:b' })).toThrow(RangeError);
     expect(() => new BullMqCampaignQueue({ ...nowhere, queueName: '' })).toThrow(RangeError);
+  });
+
+  it('refuses a connection with a keyPrefix, given as options or as a connection', () => {
+    const prefixed = new Redis({ lazyConnect: true, keyPrefix: 'x:' });
+    expect(() => new BullMqCampaignQueue({ connection: prefixed })).toThrow(RangeError);
+    expect(
+      () => new BullMqCampaignQueue({ connection: { ...nowhere.connection, keyPrefix: 'x:' } }),
+    ).toThrow(RangeError);
+    prefixed.disconnect();
   });
 
   it('refuses a job id that BullMQ would reject, before adding anything', async () => {

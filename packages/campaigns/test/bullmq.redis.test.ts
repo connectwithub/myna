@@ -81,6 +81,39 @@ describeWithRedis('BullMqCampaignQueue on Redis', () => {
 
   const key = (s: RedisScope, part: string) => `${s.prefix}:${s.queueName}:${part}`;
 
+  it('opens its own connection from a URL or options and closes it; leaves one it was given open', async () => {
+    const s = scope();
+    const { hostname, port } = new URL(s.url);
+    for (const connection of [s.url, { host: hostname, port: Number(port || 6379) }]) {
+      const queue = new BullMqCampaignQueue({
+        connection,
+        queueName: s.queueName,
+        prefix: s.prefix,
+      });
+      const seen: string[] = [];
+      await queue.process(
+        async (job) => {
+          seen.push(job.id);
+          return done;
+        },
+        { concurrency: 1 },
+      );
+      await queue.add([{ id: 'j1', name: 'send', data: {} }]);
+      await waitFor(() => seen.length === 1);
+      await queue.close();
+    }
+    const given = s.connect();
+    const queue = new BullMqCampaignQueue({
+      connection: given,
+      queueName: s.queueName,
+      prefix: s.prefix,
+    });
+    await queue.add([{ id: 'j2', name: 'send', data: {} }]);
+    await queue.close();
+    expect(given.status).toBe('ready');
+    expect(await given.exists(key(s, 'j2'))).toBe(1);
+  });
+
   it('ignores an id that is waiting or running, and takes it again once its job is done', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {

@@ -3,16 +3,15 @@
  * recipient events and the classifier for `failed` statuses. Swapping a part
  * here changes every runner; the runner itself only calls the contracts.
  */
-import {
-  createBasicRecipientEvents,
-  createBasicSendStep,
-  unlimitedLimiter,
-} from '../internal/basic-send.js';
 import type {
   RateLimiterFactory,
   RecipientEventsFactory,
   SendStepFactory,
 } from '../internal/contracts.js';
+import { createRateLimiter } from '../limits/rate-limiter.js';
+import { classifyOutcome } from '../outcome.js';
+import { createRecipientEvents } from '../recipient-events.js';
+import { createSendStep } from '../sender.js';
 import type { ClassifyOutcomeOptions, OutcomeDecision } from '../types.js';
 
 /** What a runner is assembled from. */
@@ -35,7 +34,8 @@ export interface RunnerParts {
 
 /** The parts every runner uses. */
 export const RUNNER_PARTS: RunnerParts = Object.freeze({
-  sendStep: createBasicSendStep,
-  limiter: () => unlimitedLimiter,
-  recipientEvents: createBasicRecipientEvents,
+  sendStep: createSendStep,
+  limiter: createRateLimiter,
+  recipientEvents: createRecipientEvents,
+  classify: classifyOutcome,
 });

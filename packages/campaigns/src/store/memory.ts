@@ -7,6 +7,7 @@ import {
   canUpdateRecipient,
   counterDeltas,
   nextFailureStreak,
+  nextLimitPauses,
   reduceStatus,
   SENDABLE_STATES,
   ZERO_COUNTERS,
@@ -15,6 +16,7 @@ import type {
   Campaign,
   CampaignCounters,
   ListRecipientsOptions,
+  ListRecipientsResult,
   MemoryCampaignStoreOptions,
   RecipientRecord,
   RecipientState,
@@ -23,9 +25,14 @@ import type {
 } from '../types.js';
 import {
   type CampaignStore,
+  type ClaimResult,
+  type EnqueueRecipientsResult,
+  type FinishPassResult,
   type RecipientUpdate,
   type RunTransition,
   STORE_DEFAULTS,
+  type StoreApplyStatusResult,
+  type UpdateRecipientResult,
 } from './store.js';
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -48,9 +55,6 @@ interface ParkedStatus {
   readonly update: StatusUpdate;
   readonly expiresAt: number;
 }
-
-type StatusChange = Awaited<ReturnType<CampaignStore['applyStatus']>>;
-type RecipientChange = NonNullable<Awaited<ReturnType<CampaignStore['updateRecipient']>>>;
 
 /**
  * A {@link CampaignStore} in process memory, for tests and single-process use.
@@ -150,7 +154,7 @@ export class MemoryCampaignStore implements CampaignStore {
     runAttempt: number,
     pass: number,
     keys: ReadonlyArray<string>,
-  ): ReturnType<CampaignStore['enqueueRecipients']> {
+  ): Promise<EnqueueRecipientsResult | null> {
     for (const key of keys) {
       if (!isRecipientKey(key)) throw new RangeError(`Invalid recipient key: ${key}`);
     }
@@ -187,34 +191,33 @@ export class MemoryCampaignStore implements CampaignStore {
     campaignId: string,
     runAttempt: number,
     pass: number,
-  ): ReturnType<CampaignStore['finishPass']> {
+  ): Promise<FinishPassResult | null> {
     const entry = this.#entry(campaignId);
     const run = entry?.run;
     if (!entry || !run || run.runAttempt !== runAttempt || run.pass !== pass) return null;
     if (run.status !== 'running' && run.status !== 'paused' && run.status !== 'halted') return null;
     const attempt = this.#attempt(entry, runAttempt);
     const now = this.#now();
-    const skipped: string[] = [];
-    for (const record of [...attempt.records.values()]) {
-      if (!SENDABLE_STATES.has(record.state) || record.pass >= pass) continue;
-      this.#write(attempt, record, {
+    const skipped: Array<FinishPassResult['skipped'][number]> = [];
+    const pending = [...attempt.records.values()]
+      .filter((record) => SENDABLE_STATES.has(record.state) && record.pass < pass)
+      .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    for (const record of pending) {
+      const next: RecipientRecord = {
         ...record,
         state: 'skipped',
         reason: 'not_in_audience',
         updatedAt: now,
-      });
-      skipped.push(record.key);
+      };
+      this.#write(attempt, record, next);
+      skipped.push({ previous: record.state, record: structuredClone(next) });
     }
     attempt.finishedPass = pass;
     const completed = this.#completeIfDone(entry, runAttempt);
     return { skipped, ...(completed ? { completed } : {}) };
   }
 
-  async claimRecipient(
-    campaignId: string,
-    runAttempt: number,
-    key: string,
-  ): Promise<Awaited<ReturnType<CampaignStore['claimRecipient']>>> {
+  async claimRecipient(campaignId: string, runAttempt: number, key: string): Promise<ClaimResult> {
     const record = this.#entry(campaignId)?.attempts.get(runAttempt)?.records.get(key);
     if (!record) return { outcome: 'missing' };
     if (record.state === 'sending')
@@ -232,7 +235,7 @@ export class MemoryCampaignStore implements CampaignStore {
     return { outcome: 'claimed', record: structuredClone(claimed) };
   }
 
-  async updateRecipient(update: RecipientUpdate): Promise<RecipientChange | null> {
+  async updateRecipient(update: RecipientUpdate): Promise<UpdateRecipientResult | null> {
     if (!isRecipientKey(update.key)) throw new RangeError(`Invalid recipient key: ${update.key}`);
     const entry = this.#entry(update.campaignId);
     const attempt = entry?.attempts.get(update.runAttempt);
@@ -279,8 +282,9 @@ export class MemoryCampaignStore implements CampaignStore {
     }
     if (update.runAttempt === entry.run.runAttempt) {
       const failureStreak = nextFailureStreak(entry.run.failureStreak, update);
-      if (failureStreak !== entry.run.failureStreak) {
-        entry.run = { ...entry.run, failureStreak, updatedAt: now };
+      const limitPauses = nextLimitPauses(entry.run.limitPauses, update);
+      if (failureStreak !== entry.run.failureStreak || limitPauses !== entry.run.limitPauses) {
+        entry.run = { ...entry.run, failureStreak, limitPauses, updatedAt: now };
       }
     }
     const current = attempt.records.get(update.key) ?? next;
@@ -293,7 +297,7 @@ export class MemoryCampaignStore implements CampaignStore {
     };
   }
 
-  async applyStatus(update: StatusUpdate): Promise<StatusChange> {
+  async applyStatus(update: StatusUpdate): Promise<StoreApplyStatusResult> {
     const ref = parseCallbackData(update.callbackData);
     if (update.callbackData !== undefined && !ref) return { outcome: 'ignored' };
     const target = ref ?? this.#messages.get(update.messageId);
@@ -331,7 +335,7 @@ export class MemoryCampaignStore implements CampaignStore {
   async listRecipients(
     campaignId: string,
     options: ListRecipientsOptions = {},
-  ): ReturnType<CampaignStore['listRecipients']> {
+  ): Promise<ListRecipientsResult> {
     const entry = this.#entry(campaignId);
     const attempt = entry?.attempts.get(entry.run.runAttempt);
     if (!attempt) return { recipients: [] };

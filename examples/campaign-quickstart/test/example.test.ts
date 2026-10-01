@@ -36,6 +36,14 @@ describe('campaign quickstart', () => {
     expect(lines.some((line) => line.startsWith('Unknown: c21'))).toBe(true);
   });
 
+  it("paces the sends at the number's throughput", async () => {
+    // At 50 per second the bucket holds 5 tokens and refills 45 per second, so the 41
+    // requests (40 recipients, one of them twice) take at least (41 - 5) / 45 s.
+    const summary = await main({ recipients: 40, throughput: 50, log: () => {} });
+    expect(summary.status).toBe('completed');
+    expect(summary.elapsedMs).toBeGreaterThanOrEqual(750);
+  });
+
   it('refuses an audience too small to hold the failures', async () => {
     await expect(main({ recipients: 10, log: () => {} })).rejects.toThrow(RangeError);
   });

@@ -14,6 +14,7 @@ import {
 import {
   applyRunTransition,
   nextFailureStreak,
+  nextLimitPauses,
   type RunProgress,
   ZERO_COUNTERS,
 } from '../status.js';
@@ -21,6 +22,7 @@ import type {
   Campaign,
   CampaignCounters,
   ListRecipientsOptions,
+  ListRecipientsResult,
   RecipientRecord,
   RecipientState,
   RunState,
@@ -31,9 +33,13 @@ import { RUN_STRING_FIELDS, STORE_SCRIPTS, type StoreScriptName } from './redis-
 import {
   type CampaignStore,
   type ClaimResult,
+  type EnqueueRecipientsResult,
+  type FinishPassResult,
   type RecipientUpdate,
   type RunTransition,
   STORE_DEFAULTS,
+  type StoreApplyStatusResult,
+  type UpdateRecipientResult,
 } from './store.js';
 
 /** Options for {@link RedisCampaignStore}. */
@@ -86,16 +92,14 @@ const NO_PROGRESS: RunProgress = { passFinished: false, counters: ZERO_COUNTERS 
 
 type ScriptCommand = (...args: ReadonlyArray<string | number>) => Promise<unknown>;
 type Reply = Readonly<Record<string, unknown>>;
-type StatusChange = Awaited<ReturnType<CampaignStore['applyStatus']>>;
-type RecipientChange = NonNullable<Awaited<ReturnType<CampaignStore['updateRecipient']>>>;
 
 /**
  * A {@link CampaignStore} on Redis, shared by every process.
  *
  * - **Atomic steps.** Each recipient change, with its counter deltas, the run's
  *   `failureStreak` (raised only by a `failed` marked `countsTowardBreaker`,
- *   reset by `sent`), the message-id index, the parked statuses it settles and
- *   the completion check, is one Lua script. So are a claim, an enqueue batch,
+ *   reset by `sent`) and `limitPauses` (reset by `sent`), the message-id index,
+ *   the parked statuses it settles and the completion check, is one Lua script. So are a claim, an enqueue batch,
  *   the end of a pass and a purge. A run transition is computed by the same
  *   function as the memory store's, from a read of the run, and written by a
  *   script only if the run has not changed since; a lost race reads again.
@@ -226,7 +230,7 @@ export class RedisCampaignStore implements CampaignStore {
     runAttempt: number,
     pass: number,
     keys: ReadonlyArray<string>,
-  ): ReturnType<CampaignStore['enqueueRecipients']> {
+  ): Promise<EnqueueRecipientsResult | null> {
     for (const key of keys) {
       if (!isRecipientKey(key)) throw new RangeError(`Invalid recipient key: ${key}`);
     }
@@ -245,12 +249,18 @@ export class RedisCampaignStore implements CampaignStore {
     campaignId: string,
     runAttempt: number,
     pass: number,
-  ): ReturnType<CampaignStore['finishPass']> {
+  ): Promise<FinishPassResult | null> {
     const campaign = this.#campaign(campaignId);
     if (!campaign || !isCount(runAttempt) || !isCount(pass)) return null;
     const reply = await this.#script('finishPass', campaign, [String(runAttempt), String(pass)]);
     if (reply.ok !== true) return null;
-    return { skipped: strings(reply.skipped), ...completedFrom(reply) };
+    const skipped = (Array.isArray(reply.skipped) ? reply.skipped : [])
+      .map((entry: { previous: RecipientState; record: unknown }) => ({
+        previous: entry.previous,
+        record: recordFrom(entry.record),
+      }))
+      .sort((a, b) => byKey(a.record, b.record));
+    return { skipped, ...completedFrom(reply) };
   }
 
   async claimRecipient(campaignId: string, runAttempt: number, key: string): Promise<ClaimResult> {
@@ -264,7 +274,7 @@ export class RedisCampaignStore implements CampaignStore {
     return { outcome: 'missing' };
   }
 
-  async updateRecipient(update: RecipientUpdate): Promise<RecipientChange | null> {
+  async updateRecipient(update: RecipientUpdate): Promise<UpdateRecipientResult | null> {
     if (!isRecipientKey(update.key)) throw new RangeError(`Invalid recipient key: ${update.key}`);
     const campaign = this.#campaign(update.campaignId);
     if (!campaign || !isCount(update.runAttempt)) return null;
@@ -280,6 +290,7 @@ export class RedisCampaignStore implements CampaignStore {
       optional(update.messageStatus),
       optional(update.pass === undefined ? undefined : String(update.pass)),
       streakStep(update),
+      nextLimitPauses(1, update) === 0 ? 'reset' : 'keep',
     ]);
     if (reply.ok !== true) return null;
     return {
@@ -290,7 +301,7 @@ export class RedisCampaignStore implements CampaignStore {
     };
   }
 
-  async applyStatus(update: StatusUpdate): Promise<StatusChange> {
+  async applyStatus(update: StatusUpdate): Promise<StoreApplyStatusResult> {
     const ref = parseCallbackData(update.callbackData);
     if (update.callbackData !== undefined && !ref) return { outcome: 'ignored' };
     const status = JSON.stringify(statusPayload(update));
@@ -331,7 +342,7 @@ export class RedisCampaignStore implements CampaignStore {
   async listRecipients(
     campaignId: string,
     options: ListRecipientsOptions = {},
-  ): ReturnType<CampaignStore['listRecipients']> {
+  ): Promise<ListRecipientsResult> {
     const campaign = this.#campaign(campaignId);
     const limit = Math.min(
       STORE_DEFAULTS.maxPageSize,

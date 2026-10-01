@@ -427,6 +427,17 @@ describe('RedisTokenBucket when Redis fails', () => {
     expect(() => new RedisTokenBucket({ connection, fallbackFraction: 0 })).toThrow(RangeError);
     expect(() => new RedisTokenBucket({ connection, fallbackFraction: 1.5 })).toThrow(RangeError);
     expect(() => new RedisTokenBucket({ connection, prefix: 'a*b' })).toThrow(RangeError);
+    expect(
+      () => new RedisTokenBucket({ connection: { lazyConnect: true, keyPrefix: 'x:' } }),
+    ).toThrow(RangeError);
+  });
+
+  it('leaves a connection it was given open when it closes', async () => {
+    const quit = vi.fn(async () => 'OK');
+    const { connection } = brokenConnection('reject');
+    Object.assign(connection, { quit, status: 'ready' });
+    await new RedisTokenBucket({ connection }).close();
+    expect(quit).not.toHaveBeenCalled();
   });
 
   it('grants an empty request without calling Redis', async () => {
