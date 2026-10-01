@@ -39,6 +39,7 @@ interface Row {
   language: string;
   status: string;
   category: string;
+  parameter_format?: string;
   components?: unknown;
 }
 const rowsOf = (outcome: { structured: Record<string, unknown> | undefined }) =>
@@ -58,6 +59,7 @@ describe('list_templates', () => {
       language: 'en_US',
       status: 'APPROVED',
       category: 'UTILITY',
+      parameter_format: 'POSITIONAL',
     });
     expect(rows.every((row) => !('components' in row))).toBe(true);
     expect(outcome.summary).toContain('3 templates');
@@ -71,6 +73,22 @@ describe('list_templates', () => {
     expect(rows.map((row) => row.components)).toEqual(
       DRY_RUN_TEMPLATES.map((template) => template.components),
     );
+  });
+
+  it('includes the parameter format when Meta reports it, and get_template keeps it', async () => {
+    harness = await startHarness();
+    const rows = rowsOf(await call(harness, 'list_templates'));
+    expect(rows.map((row) => row.parameter_format)).toEqual(['POSITIONAL', 'POSITIONAL', 'NAMED']);
+    const got = await call(harness, 'get_template', { id: DRY_RUN_TEMPLATES[2]?.id });
+    expect(got.structured?.template).toMatchObject({ parameter_format: 'NAMED' });
+    await harness.close();
+
+    // A template Meta reports without the field gets a row without it.
+    const { parameter_format: _, ...unformatted } = DRY_RUN_TEMPLATES[0] as FakeStoredTemplate;
+    harness = await live({ fake: { templates: [unformatted as FakeStoredTemplate] } });
+    const [row] = rowsOf(await call(harness, 'list_templates'));
+    expect(row?.name).toBe('hello_world');
+    expect(row).not.toHaveProperty('parameter_format');
   });
 
   it('stops at maxItems and says there are more', async () => {

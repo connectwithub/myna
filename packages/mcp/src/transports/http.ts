@@ -6,7 +6,14 @@ import { ValidationError, type ValidationIssue } from '@mynakit/cloud-api';
 import type { ServerRuntime } from '../context.js';
 import { MYNA_MCP_DEFAULTS } from '../defaults.js';
 import { isLoopbackBindHost, type LoopbackBindHost } from '../safety/loopback.js';
-import { createMcpHandler, toNodeHandler } from '../sdk.js';
+import {
+  createMcpHandler,
+  isLegacyRequest,
+  type McpHandlerRequestOptions,
+  type McpHttpHandler,
+  toNodeHandler,
+  WebStandardStreamableHTTPServerTransport,
+} from '../sdk.js';
 import type { HttpServerHandle, ServeHttpOptions } from '../server.js';
 
 /**
@@ -38,8 +45,11 @@ const LOOPBACK_HOSTNAMES: Readonly<Record<LoopbackBindHost, ReadonlyArray<string
  *
  * Each request that passes gets its own SDK server over the shared context, so
  * every client shares one Graph client, one dry-run fake and one send window.
- * No CORS headers are ever sent. Closing the server's context closes the
- * endpoint as well.
+ * Both protocol eras are served statelessly and answered with JSON, never a
+ * stream: a 2026-07-28 request goes to the SDK's modern handler, and a 2025-era
+ * one (no per-request envelope, as an `initialize` handshake) to a stateless
+ * Streamable HTTP transport with JSON responses. No CORS headers are ever
+ * sent. Closing the server's context closes the endpoint as well.
  *
  * @param runtime The context to serve and the factory of SDK servers.
  * @param options Where to listen.
@@ -91,10 +101,10 @@ export async function serveHttp(
   // sends none); the note goes to the server log instead, in its format.
   const consoleWarn = console.warn;
   console.warn = (...args: unknown[]) => ctx.log.info(`http: ${format(...args)}`);
-  let handler: ReturnType<typeof createMcpHandler>;
+  let modern: McpHttpHandler;
   try {
-    handler = createMcpHandler(() => runtime.createSdkServer(), {
-      legacy: 'stateless',
+    modern = createMcpHandler(() => runtime.createSdkServer(), {
+      legacy: 'reject',
       responseMode: 'json',
       maxRequestBodySize: maxBodyBytes,
       onerror: (error) => ctx.log.warn(`http: ${error.message}`),
@@ -102,10 +112,19 @@ export async function serveHttp(
   } finally {
     console.warn = consoleWarn;
   }
-  const forward = toNodeHandler(handler, {
-    maxRequestBodySize: maxBodyBytes,
-    onerror: (error) => ctx.log.error(`http: ${error.message}`),
-  });
+  const legacy = legacyJsonHandler(runtime, maxBodyBytes);
+  const forward = toNodeHandler(
+    {
+      fetch: async (request, options) =>
+        (await isLegacyRequest(request, options?.parsedBody, { maxRequestBodySize: maxBodyBytes }))
+          ? legacy(request, options)
+          : modern.fetch(request, options),
+    },
+    {
+      maxRequestBodySize: maxBodyBytes,
+      onerror: (error) => ctx.log.error(`http: ${error.message}`),
+    },
+  );
 
   let boundPort = port;
   let closing: Promise<void> | undefined;
@@ -237,7 +256,7 @@ export async function serveHttp(
         await stopped;
       } finally {
         clearTimeout(cut);
-        await handler.close();
+        await modern.close();
       }
     })();
     return closing;
@@ -246,6 +265,45 @@ export async function serveHttp(
 
   const urlHost = host === '::1' ? '[::1]' : host;
   return Object.freeze({ url: `http://${urlHost}:${boundPort}${path}`, close });
+}
+
+/**
+ * Serve one 2025-era request: a new SDK server from the runtime over a
+ * stateless Streamable HTTP transport that answers with JSON instead of a
+ * stream. The SDK's own stateless fallback would answer a request with a
+ * result in an SSE stream. The server and its transport close once the answer
+ * is complete, or when the client goes away first.
+ */
+function legacyJsonHandler(
+  runtime: ServerRuntime,
+  maxRequestBodySize: number,
+): (request: Request, options?: McpHandlerRequestOptions) => Promise<Response> {
+  return async (request, options) => {
+    const server = runtime.createSdkServer();
+    const transport = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+      maxRequestBodySize,
+    });
+    let closed = false;
+    const teardown = () => {
+      if (closed) return;
+      closed = true;
+      transport.close().catch(() => {});
+      server.close().catch(() => {});
+    };
+    request.signal.addEventListener('abort', teardown, { once: true });
+    try {
+      await server.connect(transport);
+      return await transport.handleRequest(request, {
+        ...(options?.authInfo === undefined ? {} : { authInfo: options.authInfo }),
+        ...(options?.parsedBody === undefined ? {} : { parsedBody: options.parsedBody }),
+      });
+    } finally {
+      request.signal.removeEventListener('abort', teardown);
+      teardown();
+    }
+  };
 }
 
 /** The SHA-256 of `value`: equal lengths for `timingSafeEqual`, whatever was sent. */

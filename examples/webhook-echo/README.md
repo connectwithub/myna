@@ -20,7 +20,7 @@ pnpm --filter ./examples/webhook-echo start
 export WHATSAPP_TOKEN=…            # access token of the development number
 export WHATSAPP_PHONE_NUMBER_ID=…  # the number to reply from
 export MYNA_APP_SECRET=…           # App settings > Basic in the Meta App Dashboard
-export MYNA_VERIFY_TOKEN=…         # any string; give Meta the same one
+export WHATSAPP_VERIFY_TOKEN=…     # any string; give Meta the same one
 pnpm --filter ./examples/webhook-echo serve
 ```
 

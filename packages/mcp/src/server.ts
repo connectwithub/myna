@@ -65,22 +65,52 @@ export interface HttpServerHandle {
   close(): Promise<void>;
 }
 
-/** A Myna MCP server: one Graph client for one development number, its tools, resources and prompts. */
+/**
+ * A Myna MCP server: one Graph client for one development number, its tools,
+ * resources and prompts.
+ *
+ * To serve a transport of your own, either connect `server` to it, which
+ * speaks the 2025 protocol revisions, or hand `createServer` to one of the
+ * SDK's era-negotiating entries (`serveStdio(factory, { transport })` from
+ * `@modelcontextprotocol/server/stdio`, or `createMcpHandler(factory)`), which
+ * also serve the 2026-07-28 revision. `serveStdio()` and `serveHttp()` here do
+ * the latter.
+ */
 export interface MynaMcpServer {
   /**
-   * An SDK server with every tool, resource and prompt registered, for
-   * connecting one transport of your choice. Connected directly, an SDK server
-   * speaks the 2025 protocol revisions; `serveStdio` and `serveHttp` negotiate
-   * the revision per connection.
+   * One SDK server with every tool, resource and prompt registered, for
+   * connecting one transport directly with `server.connect(transport)`. The
+   * same instance every time. Connected directly, an SDK server speaks the
+   * 2025 protocol revisions only; use {@link MynaMcpServer.createServer} with
+   * an era-negotiating entry for the 2026-07-28 revision.
    */
   readonly server: McpServer;
+  /**
+   * A new SDK server with every tool, resource and prompt registered, for one
+   * connection: the factory the SDK's era-negotiating entries take, such as
+   * `serveStdio(() => myna.createServer(), { transport })`. Every server it
+   * makes shares this server's Graph client, dry-run fake, simulator, send
+   * window and concurrency limit, which `close()` stops; the entry that
+   * served a connection closes that connection's SDK server.
+   *
+   * @throws {Error} once `close()` has been called.
+   */
+  createServer(): McpServer;
   /** What the server is configured with, without secrets. */
   readonly info: MynaServerInfo;
   /** The dry run's fake Graph API, for inspecting what the tools did; `undefined` in live mode. */
   readonly graph: FakeGraphApi | undefined;
-  /** Serve over the process's stdin and stdout; resolves when the input ends. */
+  /**
+   * Serve over the process's stdin and stdout, with an SDK server from
+   * `createServer` and the protocol revision the client negotiates; resolves
+   * when the input ends.
+   */
   serveStdio(): Promise<void>;
-  /** Serve Streamable HTTP on a loopback address. */
+  /**
+   * Serve Streamable HTTP on a loopback address, statelessly: each request
+   * gets an SDK server from `createServer`, in either protocol era, and a JSON
+   * response.
+   */
   serveHttp(options?: ServeHttpOptions): Promise<HttpServerHandle>;
   /** Stop the transports, the status loops and the dry run's fake. */
   close(): Promise<void>;
@@ -217,6 +247,12 @@ class RunningServer implements MynaMcpServer {
 
   get graph(): FakeGraphApi | undefined {
     return this.#runtime.ctx.graph;
+  }
+
+  createServer(): McpServer {
+    if (this.#runtime.ctx.closed)
+      throw new Error('Cannot create an SDK server: the server is closed');
+    return this.#runtime.createSdkServer();
   }
 
   serveStdio(): Promise<void> {

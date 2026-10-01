@@ -36,5 +36,10 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm --filter ./examples/campaign-quickstart start
+      - run: pnpm --filter ./examples/webhook-echo start
+      - run: pnpm --filter ./examples/mcp-dry-run start
       - run: pnpm test
+        env:
+          # Tests that run a built CLI (dist/cli.js) fail instead of skipping without one.
+          MYNA_REQUIRE_BUILD: '1'
       - run: pnpm docs:api

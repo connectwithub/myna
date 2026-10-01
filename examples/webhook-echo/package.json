@@ -11,7 +11,8 @@
   "scripts": {
     "start": "node src/start.ts",
     "serve": "node src/serve.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@mynakit/cloud-api": "workspace:^",

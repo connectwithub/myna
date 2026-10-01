@@ -9,8 +9,8 @@ Myna is a set of small TypeScript packages for building on the WhatsApp Cloud AP
                  │    @mynakit/mcp      │  MCP server: tools for agents and editors
                  └─────────┬────────────┘
                            │
-          ┌────────────────┼──────────────────┐
-          ▼                ▼                  ▼
+                           ├──────────────────┐
+                           ▼                  │
 ┌──────────────────┐ ┌──────────────────┐     │
 │ @mynakit/        │ │ @mynakit/        │     │
 │ campaigns        │ │ webhooks         │     │
@@ -30,9 +30,13 @@ Myna is a set of small TypeScript packages for building on the WhatsApp Cloud AP
 | `@mynakit/cloud-api` | HTTP client for the Graph API endpoints WhatsApp uses: messages (every outbound type and mark-as-read), media, message templates, and the phone number with its business profile. Zod schemas for every request, response and webhook payload, including Meta's error body (`MetaErrorResponseSchema`); the error taxonomy. `/testing` ships an in-process fake Graph API. | `zod` |
 | `@mynakit/webhooks` | Framework-free webhook router: answers Meta's verification handshake, checks the signature over the raw bytes, splits payloads into typed events, claims a key per event so redeliveries are dropped, and dispatches to handlers. Two adapters: a Node `http` listener (which also serves Express) and a fetch handler (`Request` to `Response`). `@mynakit/webhooks/simulator` builds signed, realistic payloads for every event, turns sends to the fake Graph API into status webhooks, and replays recorded fixtures; the `myna-webhooks` CLI does the same from a shell. | `cloud-api` |
 | `@mynakit/campaigns` | Send one approved template to a large audience from any number of instances: one BullMQ job per recipient with deterministic ids, a conditional claim on the recipient's record so each is accepted at most once per run attempt, retries and halts driven by Meta's error codes, pause/resume/cancel, per-number and per-tenant token buckets, progress, pricing and wallet hooks. On Redis it runs on `RedisCampaignStore` (Lua scripts), `BullMqCampaignQueue` and `RedisTokenBucket` (fails closed to an in-process bucket); `MemoryCampaignStore`, `MemoryCampaignQueue` and `MemoryTokenBucket` run the same logic in one process. Status webhooks come in through `applyStatus`, one line in a `@mynakit/webhooks` status handler, without depending on that package. | `cloud-api`, `bullmq`, `zod`; `ioredis` as a peer |
-| `@mynakit/mcp` | Model Context Protocol server exposing the client and simulator (send, templates, media, replay) for a development number. | `cloud-api`, `webhooks` |
+| `@mynakit/mcp` | Model Context Protocol server for one development number. Thirty tools in five toolsets plus `doctor`: sends for every message type and `mark_read`, media, templates, the phone number and its business profile, and the `simulate_*` tools that deliver signed webhooks to a local endpoint. Five `myna://` resources (phone number, business profile, templates, error codes, limits) and two prompts (`draft_template`, `diagnose_failed_send`). A dry run answers every tool from the fake Graph API in the same process. Served by the `myna-mcp` CLI over stdio or loopback Streamable HTTP, in both protocol eras, or embedded with `createMynaMcpServer`. | `cloud-api`, `webhooks`, `@modelcontextprotocol/server`, `@modelcontextprotocol/node`, `zod` |
 
 No package depends on a web framework. The webhook router takes a raw body and headers and returns a status; two thin adapters wrap it, one for Node `http` (Express included) and one for fetch-style runtimes such as Next.js route handlers, Hono, Bun and Deno ([ADR 0006](adr/0006-webhook-router-and-dedupe.md)).
+
+## The MCP server
+
+`@mynakit/mcp` gives an agent or an editor one development number to work with, through one `CloudApiClient` and the webhook simulator, and never more than one number or token. Its safety does not rest on the model, the tool annotations or the client ([ADR 0008](adr/0008-mcp-safety-model.md)): every send names its recipient in `to`, an allow list checked before any request refuses everyone else and fails closed when it is set but empty, a sliding window caps sends per minute, and a send whose outcome is unknown comes back as `delivery_unknown` and is never resent. Secrets come from the environment only and are redacted from every result, error and log line. In a dry run the server starts the fake Graph API from `@mynakit/cloud-api/testing` in its own process, with three seeded templates, so every tool works with no Meta account and refuses exactly what a live server would. The simulator tools close the loop on the developer's own machine: `simulate_event` and `simulate_replay` deliver signed webhooks to a loopback endpoint, and `simulate_loop` turns the sends the fake accepted into `sent`, `delivered` and `read` webhooks, or into failures with a chosen code. Over HTTP each request gets its own SDK server over the shared client, fake and limits, and is answered with JSON.
 
 ## Data flow
 
@@ -90,7 +94,7 @@ The first six extend `MetaApiError`. Each carries Meta's `code`, `subcode`, `det
 Two test doubles cover the two directions of traffic:
 
 - **Fake Graph API** (`@mynakit/cloud-api/testing`). Accepts sends over real HTTP and answers with Meta's envelopes and error shapes. It can inject failures (Meta error codes, gateway errors, dropped connections) and enforce a test-number allow list.
-- **Webhook simulator** (`@mynakit/webhooks`, from M2). Generates signed payloads for every message type, status transitions, template status changes and flow completions. It posts them to your endpoint, as a library or from the CLI, and replays recorded fixtures.
+- **Webhook simulator** (`@mynakit/webhooks/simulator`). Generates signed payloads for every message type, status transitions, template status changes and flow completions. It posts them to your endpoint, as a library or from the CLI, and replays recorded fixtures.
 
 Wired together, a send to the fake produces a `wamid`, and the simulator then emits `sent`, `delivered` and `read` (or `failed` with a chosen code) for that id. The webhooks and campaigns test suites run on this loop, so no Meta account is needed for CI.
 

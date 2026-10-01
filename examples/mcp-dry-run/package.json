@@ -10,7 +10,8 @@
   },
   "scripts": {
     "start": "node src/start.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.2.0",

@@ -21,6 +21,7 @@ export type {
   CreateMcpHandlerOptions,
   GetPromptResult,
   Implementation,
+  McpHandlerRequestOptions,
   McpHttpHandler,
   McpServerFactory,
   PromptMessage,

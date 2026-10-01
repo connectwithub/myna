@@ -142,7 +142,7 @@ describe('the serve script', () => {
         WHATSAPP_TOKEN: 'EAAexampletoken1234567890',
         WHATSAPP_PHONE_NUMBER_ID: '100000000000001',
         MYNA_APP_SECRET: 'example-app-secret',
-        MYNA_VERIFY_TOKEN: 'example-verify-token',
+        WHATSAPP_VERIFY_TOKEN: 'example-verify-token',
         PORT: '0',
       },
       (line) => lines.push(line),

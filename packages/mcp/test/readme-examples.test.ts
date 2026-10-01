@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import * as mcpClient from '@modelcontextprotocol/client';
 import * as mcpServer from '@modelcontextprotocol/server';
+import * as mcpServerStdio from '@modelcontextprotocol/server/stdio';
 import * as cloudApi from '@mynakit/cloud-api';
 import * as webhooks from '@mynakit/webhooks';
 import * as simulator from '@mynakit/webhooks/simulator';
@@ -37,8 +38,8 @@ import { startWebhookTarget, type WebhookTarget } from './support/webhook-target
 //   It is transpiled to CommonJS, and its imports resolve as follows:
 //   `@mynakit/mcp` to this package's source, `@mynakit/cloud-api`,
 //   `@mynakit/webhooks` and `@mynakit/webhooks/simulator` to the sources of this
-//   repository, `@modelcontextprotocol/client` and `/server` to the installed
-//   SDK, and any `node:` module to the real one.
+//   repository, `@modelcontextprotocol/client`, `/server` and `/server/stdio` to
+//   the installed SDK, and any `node:` module to the real one.
 // - `process.env.MYNA_APP_SECRET` and `MYNA_MCP_HTTP_TOKEN` hold test values and
 //   `MYNA_MCP_DRY_RUN` is `1`. Every server an example creates is closed afterwards.
 // - Mark each ```json block with `<!-- client-config: name -->`: it is a client
@@ -120,6 +121,7 @@ async function runExample(example: Block): Promise<string[]> {
     '@mynakit/webhooks/simulator': simulator,
     '@modelcontextprotocol/client': mcpClient,
     '@modelcontextprotocol/server': mcpServer,
+    '@modelcontextprotocol/server/stdio': mcpServerStdio,
   };
   const require = (moduleName: string) => {
     if (moduleName in modules) return modules[moduleName];
@@ -142,11 +144,12 @@ async function runExample(example: Block): Promise<string[]> {
 /** What each example must have printed. */
 const OUTPUT: Readonly<Record<string, (output: ReadonlyArray<string>) => void>> = {
   embedding(output) {
-    expect(output).toHaveLength(4);
-    expect(output[0]).toBe('true');
-    expect(output[1]).toMatch(/^wamid\..+ 1$/);
-    expect(output[2]).toBe('true recipient_not_allowed');
-    expect(output[3]).toBe('1');
+    expect(output).toHaveLength(5);
+    expect(output[0]).toBe('modern');
+    expect(output[1]).toBe('true');
+    expect(output[2]).toMatch(/^wamid\..+ 1$/);
+    expect(output[3]).toBe('true recipient_not_allowed');
+    expect(output[4]).toBe('1');
   },
   'resolve-config'(output) {
     expect(output).toEqual([

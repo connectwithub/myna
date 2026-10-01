@@ -63,7 +63,10 @@ export interface MynaContext {
   readonly sendWindow: SendWindow;
   /** The slots for Graph calls in flight. */
   readonly gate: ConcurrencyGate;
-  /** Status loops by target URL and order, kept for the server's lifetime. */
+  /**
+   * Status loops, kept for the server's lifetime and keyed by order and target
+   * URL with a space between them, e.g. `forward http://127.0.0.1:3000/webhook`.
+   */
   readonly loops: Map<string, StatusLoop>;
   /** Every definition this server serves, before toolsets are applied. */
   readonly catalog: Catalog;

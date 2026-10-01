@@ -8,7 +8,7 @@ import {
 import { afterAll, beforeAll, describe, expect, expectTypeOf, it } from 'vitest';
 import * as z from 'zod';
 import type { Catalog } from '../src/context.js';
-import { CATEGORY_GUIDANCE } from '../src/knowledge/error-notes.js';
+import { findErrorNote } from '../src/knowledge/error-notes.js';
 import type { ToolName } from '../src/names.js';
 import { type AnyToolDefinition, defineTool } from '../src/registry.js';
 import {
@@ -104,6 +104,9 @@ describe('toErrorBody', () => {
       fbtraceId: 'trace',
       retryAfterMs: 2_000,
     });
+    // 130429 has its own note, so its hint wins over the rate-limit category's.
+    const hint = findErrorNote(130429)?.hint;
+    expect(hint).toContain('Slow down');
     expect(toErrorBody(error, SEND)).toEqual({
       kind: 'meta',
       message: '(#130429) Rate limit hit',
@@ -118,7 +121,7 @@ describe('toErrorBody', () => {
       fbtraceId: 'trace',
       httpStatus: 429,
       retryAfterMs: 2_000,
-      hint: CATEGORY_GUIDANCE.rate_limit.whatToDo,
+      hint,
     });
   });
 

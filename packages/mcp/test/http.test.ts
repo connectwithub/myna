@@ -190,6 +190,71 @@ describe('serveHttp', () => {
     },
   );
 
+  it.each(['modern', 'legacy'] as const)(
+    'answers every %s-era request with JSON, never a stream',
+    async (era) => {
+      const { runtime, server } = await dryRun();
+      const http = await serveHttp(runtime, { port: 0 });
+      const answers: Array<{ method: string; status: number; type: string }> = [];
+      const recording = async (url: string | URL, init?: RequestInit) => {
+        const response = await fetch(url, init);
+        answers.push({
+          method: init?.method ?? 'GET',
+          status: response.status,
+          type: response.headers.get('content-type') ?? '',
+        });
+        return response;
+      };
+      const sdk = new Client(
+        { name: 'http-json-test', version: '0.0.0' },
+        era === 'legacy' ? {} : { versionNegotiation: { mode: 'auto' } },
+      );
+      clients.push(sdk);
+      await sdk.connect(new StreamableHTTPClientTransport(new URL(http.url), { fetch: recording }));
+      expect(sdk.getProtocolEra()).toBe(era);
+      expect((await sdk.listTools()).tools).toHaveLength(TOOL_NAMES.length);
+      const sent = await sdk.callTool({
+        name: 'send_text',
+        arguments: { to: RECIPIENT, body: `Hello in the ${era} era` },
+      });
+      expect(sent.isError).not.toBe(true);
+      expect(server.graph?.accepted).toHaveLength(1);
+
+      const results = answers.filter((answer) => answer.method === 'POST' && answer.status === 200);
+      expect(results.length).toBeGreaterThanOrEqual(3);
+      for (const answer of results) expect(answer.type).toMatch(/^application\/json/);
+      expect(answers.filter((answer) => answer.type.startsWith('text/event-stream'))).toEqual([]);
+    },
+  );
+
+  it('answers a 2025-era handshake and call with JSON over plain fetch', async () => {
+    const { runtime } = await dryRun();
+    const http = await serveHttp(runtime, { port: 0 });
+    const post = (body: string, headers: Record<string, string> = {}) =>
+      fetch(http.url, { method: 'POST', headers: { ...MCP_HEADERS, ...headers }, body });
+
+    const initialize = await post(INITIALIZE);
+    expect(initialize.status).toBe(200);
+    expect(initialize.headers.get('content-type')).toMatch(/^application\/json/);
+    expect(await initialize.json()).toMatchObject({
+      jsonrpc: '2.0',
+      id: 1,
+      result: { protocolVersion: '2025-06-18', serverInfo: { name: 'myna' } },
+    });
+
+    const list = await post(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }), {
+      'mcp-protocol-version': '2025-06-18',
+    });
+    expect(list.status).toBe(200);
+    expect(list.headers.get('content-type')).toMatch(/^application\/json/);
+    const listed = (await list.json()) as {
+      id: number;
+      result: { tools: Array<{ name: string }> };
+    };
+    expect(listed.id).toBe(3);
+    expect(listed.result.tools.map((tool) => tool.name)).toEqual([...TOOL_NAMES]);
+  });
+
   it('refuses other paths, other methods, foreign hosts and foreign origins before any tool runs', async () => {
     const { runtime, server } = await dryRun();
     const http = await serveHttp(runtime, { port: 0 });

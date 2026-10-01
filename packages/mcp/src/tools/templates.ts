@@ -69,6 +69,12 @@ const TemplateRowSchema = z.object({
   language: z.string().describe('Language and locale code, e.g. en_US.'),
   status: z.string().describe('Review status, e.g. APPROVED, PENDING, REJECTED or PAUSED.'),
   category: z.string().describe('UTILITY, MARKETING or AUTHENTICATION.'),
+  parameter_format: z
+    .string()
+    .optional()
+    .describe(
+      'POSITIONAL ({{1}}) or NAMED ({{first_name}}) variables; present when Meta reports it.',
+    ),
   components: MessageTemplateSchema.shape.components
     .optional()
     .describe('Header, body, footer and buttons; present only with includeComponents.'),
@@ -87,6 +93,9 @@ function templateRow(template: MessageTemplate, includeComponents: boolean) {
     language: template.language,
     status: template.status,
     category: template.category,
+    ...(template.parameter_format === undefined
+      ? {}
+      : { parameter_format: template.parameter_format }),
     ...(includeComponents ? { components: template.components } : {}),
   };
 }
@@ -97,7 +106,7 @@ export const listTemplatesTool = defineTool({
   toolset: 'templates',
   title: 'List templates',
   description:
-    'List the business account’s message templates with their id, language, status and category, optionally filtered by name or status. Reading is free; ask for components only when you need the wording.',
+    'List the business account’s message templates with their id, language, status, category and parameter format, optionally filtered by name or status. Reading is free; ask for components only when you need the wording.',
   input: ListTemplatesInputSchema,
   output: ListTemplatesOutputSchema,
   hints: 'read',

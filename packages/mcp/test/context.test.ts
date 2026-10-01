@@ -105,7 +105,7 @@ describe('createContext', () => {
     const { ctx, close, graph, sink } = await build({ dryRun: true });
     const order: string[] = [];
     const loop = { stop: vi.fn(async () => order.push('loop')) } as unknown as StatusLoop;
-    ctx.loops.set('http://127.0.0.1:1|forward', loop);
+    ctx.loops.set('forward http://127.0.0.1:1/webhook', loop);
     ctx.onClose(() => {
       order.push('first');
     });

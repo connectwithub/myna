@@ -39,6 +39,51 @@ export interface CliIo {
   readonly signals: SignalSource;
 }
 
+/** The parts of `process` the `myna-mcp` entry point uses, so tests can stand in for it. */
+export interface CliProcess extends SignalSource {
+  /** The node binary, the script, then the arguments. */
+  readonly argv: ReadonlyArray<string>;
+  /** Environment variables. */
+  readonly env: Readonly<Record<string, string | undefined>>;
+  /** Standard input. */
+  readonly stdin: Readable;
+  /** Standard output. */
+  readonly stdout: Writable;
+  /** Standard error. */
+  readonly stderr: { write(text: string): unknown };
+  /** The code the process exits with. */
+  exitCode?: number | string | null | undefined;
+  /** End the process now, with `exitCode`. */
+  exit(): void;
+}
+
+/**
+ * The `myna-mcp` entry point: {@link run} with the process's arguments and
+ * streams, its result as the exit code (1 when it throws, with the message on
+ * stderr, redacted).
+ *
+ * Once `run` returns, the process should end by itself. In case something
+ * still holds it open, such as a socket a client keeps alive or a close that
+ * overran the shutdown budget, a timer that does not itself keep the process
+ * alive ends it with that code after one more budget (5 s).
+ */
+export async function main(proc: CliProcess): Promise<void> {
+  try {
+    proc.exitCode = await run(proc.argv.slice(2), {
+      env: proc.env,
+      stdin: proc.stdin,
+      stdout: proc.stdout,
+      stderr: proc.stderr,
+      signals: proc,
+    });
+  } catch (error) {
+    const redactor = createRedactor(SECRET_VARIABLES.map((name) => proc.env[name]));
+    proc.stderr.write(`myna-mcp: ${redactor.text(messageOf(error))}\n`);
+    proc.exitCode = EXIT.failure;
+  }
+  setTimeout(() => proc.exit(), MYNA_MCP_DEFAULTS.shutdownTimeoutMs).unref();
+}
+
 /** The exit codes of `myna-mcp`. */
 const EXIT = Object.freeze({ ok: 0, failure: 1, usage: 2 });
 

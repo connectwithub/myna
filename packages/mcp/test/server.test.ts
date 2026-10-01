@@ -6,7 +6,7 @@ import { DEFAULT_GRAPH_API_VERSION, ValidationError } from '@mynakit/cloud-api';
 import { startFakeGraphApi } from '@mynakit/cloud-api/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createMynaMcpServer, type MynaMcpServer, TOOL_NAMES } from '../src/index.js';
-import { InMemoryTransport } from '../src/sdk.js';
+import { InMemoryTransport, serveStdio } from '../src/sdk.js';
 import { SERVER_NAME, serverInstructions, startServer } from '../src/server.js';
 import { PACKAGE_VERSION } from '../src/version.js';
 import { type Harness, startHarness } from './support/harness.js';
@@ -137,6 +137,43 @@ describe('createMynaMcpServer', () => {
     expect(client.getProtocolEra()).toBe('legacy');
     expect((await client.listTools()).tools).toHaveLength(30);
     await client.close();
+  });
+
+  it('makes a new SDK server for each connection, which negotiates the 2026-07-28 revision', async () => {
+    const myna = await createMynaMcpServer({
+      dryRun: true,
+      allowedRecipients: ['15550001111'],
+      log: () => {},
+    });
+    server = myna;
+    const first = myna.createServer();
+    expect(myna.createServer()).not.toBe(first);
+    expect(first).not.toBe(myna.server);
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const handle = serveStdio(() => myna.createServer(), { transport: serverTransport });
+    const client = new Client(
+      { name: 'factory', version: '0.0.0' },
+      { versionNegotiation: { mode: 'auto' } },
+    );
+    await client.connect(clientTransport);
+    expect(client.getProtocolEra()).toBe('modern');
+    expect((await client.listTools()).tools).toHaveLength(TOOL_NAMES.length);
+    const sent = await client.callTool({
+      name: 'send_text',
+      arguments: { to: '15550001111', body: 'Hello, modern era' },
+    });
+    expect(sent.isError).not.toBe(true);
+    // Every server the factory makes shares the one fake.
+    expect(myna.graph?.accepted).toHaveLength(1);
+    await client.close();
+    await handle.close();
+  });
+
+  it('refuses to make an SDK server once closed', async () => {
+    const myna = await createMynaMcpServer({ dryRun: true, log: () => {} });
+    await myna.close();
+    expect(() => myna.createServer()).toThrow(/closed/);
   });
 
   it('closes once, however often it is asked, and runs the close tasks', async () => {

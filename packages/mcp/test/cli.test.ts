@@ -6,11 +6,21 @@ import {
   StreamableHTTPClientTransport,
   type Transport,
 } from '@modelcontextprotocol/client';
-import { describe, expect, it } from 'vitest';
-import { type CliIo, helpText, run, type ShutdownSignal, usageText } from '../src/cli/run.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  type CliIo,
+  type CliProcess,
+  helpText,
+  main,
+  run,
+  type ShutdownSignal,
+  usageText,
+} from '../src/cli/run.js';
 import { CONFIG_SETTINGS } from '../src/config.js';
+import { MYNA_MCP_DEFAULTS } from '../src/defaults.js';
 import { TOOL_NAMES } from '../src/names.js';
 import { StdioServerTransport } from '../src/sdk.js';
+import { startServer } from '../src/server.js';
 import { PACKAGE_VERSION } from '../src/version.js';
 import { dryRunEnv, type Env, liveEnv } from './support/env.js';
 import {
@@ -60,6 +70,40 @@ function memoryIo(env: Env) {
     listeners: () => signals.listenerCount('SIGINT') + signals.listenerCount('SIGTERM'),
     /** A client transport over stdin and stdout. */
     clientTransport: () => new StdioServerTransport(stdout, stdin) as unknown as Transport,
+  };
+}
+
+/** A `CliProcess` over {@link memoryIo}, with `myna-mcp` and `args` as its arguments. */
+function memoryProcess(env: Env, args: ReadonlyArray<string>) {
+  const cli = memoryIo(env);
+  const proc: CliProcess = {
+    ...cli.io,
+    on: (signal, listener) => cli.io.signals.on(signal, listener),
+    off: (signal, listener) => cli.io.signals.off(signal, listener),
+    argv: ['node', 'myna-mcp', ...args],
+    exitCode: undefined,
+    exit: vi.fn(),
+  };
+  return { ...cli, proc };
+}
+
+/**
+ * Make every server's `close()` do its work and then never resolve, as a close
+ * stuck on a connection would. Returns the function that undoes it.
+ */
+async function makeCloseHang(): Promise<() => void> {
+  const probe = await startServer({ dryRun: true, log: () => {} });
+  await probe.server.close();
+  const prototype = Object.getPrototypeOf(probe.server) as { close(): Promise<void> };
+  const close = prototype.close;
+  const stuck: Array<() => void> = [];
+  const spy = vi.spyOn(prototype, 'close').mockImplementation(async function (this: unknown) {
+    await close.call(this);
+    await new Promise<void>((resolve) => stuck.push(resolve));
+  });
+  return () => {
+    spy.mockRestore();
+    for (const release of stuck) release();
   };
 }
 
@@ -294,5 +338,67 @@ describe('myna-mcp --http', () => {
     expect(cli.stderr()).toContain('no bearer token');
     cli.signal('SIGTERM');
     expect(await exit).toBe(0);
+  });
+});
+
+describe('the myna-mcp entry point', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('sets the exit code, and arms an exit after the shutdown budget that does not hold the process', async () => {
+    const { proc, stdout } = memoryProcess({}, ['--version']);
+    const setTimer = vi.spyOn(globalThis, 'setTimeout');
+    await main(proc);
+    expect(proc.exitCode).toBe(0);
+    expect(stdout()).toBe(`${PACKAGE_VERSION}\n`);
+
+    const index = setTimer.mock.calls.findIndex(
+      ([, delay]) => delay === MYNA_MCP_DEFAULTS.shutdownTimeoutMs,
+    );
+    expect(index).toBeGreaterThanOrEqual(0);
+    const timer = setTimer.mock.results[index]?.value as NodeJS.Timeout;
+    clearTimeout(timer);
+    expect(timer.hasRef()).toBe(false);
+    expect(proc.exit).not.toHaveBeenCalled();
+    const fire = setTimer.mock.calls[index]?.[0] as () => void;
+    fire();
+    expect(proc.exit).toHaveBeenCalledTimes(1);
+  });
+
+  it('exits 1 when closing overruns the shutdown budget, and ends the process one budget later', async () => {
+    const release = await makeCloseHang();
+    try {
+      const { proc, signal, stderr } = memoryProcess(dryRunEnv(), []);
+      const done = main(proc);
+      await waitFor(stderr, /serving stdio/);
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      signal('SIGTERM');
+      await vi.advanceTimersByTimeAsync(MYNA_MCP_DEFAULTS.shutdownTimeoutMs);
+      await done;
+      expect(proc.exitCode).toBe(1);
+      expect(stderr()).toContain(
+        `shutdown took longer than ${MYNA_MCP_DEFAULTS.shutdownTimeoutMs} ms`,
+      );
+
+      expect(proc.exit).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(MYNA_MCP_DEFAULTS.shutdownTimeoutMs);
+      expect(proc.exit).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      release();
+    }
+  });
+
+  it('exits 1 with a redacted message when run throws', async () => {
+    const { proc, stderr } = memoryProcess({ WHATSAPP_TOKEN: TOKEN_CANARY }, ['--version']);
+    proc.stdout.write = () => {
+      throw new Error(`stdout is gone, and so is ${TOKEN_CANARY}`);
+    };
+    await main(proc);
+    expect(proc.exitCode).toBe(1);
+    expect(stderr()).toBe('myna-mcp: stdout is gone, and so is [redacted]\n');
   });
 });

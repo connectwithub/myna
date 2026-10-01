@@ -792,9 +792,9 @@ export function planFor(message: AcceptedMessage, queue: QueuedFailure[]): Statu
 }
 
 /**
- * The server's status loop for a URL and an order, created on first use and
- * kept in `ctx.loops` for the server's lifetime, so each call delivers only the
- * statuses of sends accepted since the last one.
+ * The server's status loop for an order and a URL, created on first use and
+ * kept in `ctx.loops` under `` `${order} ${url}` `` for the server's lifetime, so
+ * each call delivers only the statuses of sends accepted since the last one.
  */
 function statusLoop(
   ctx: MynaContext,

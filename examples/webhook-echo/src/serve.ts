@@ -4,7 +4,7 @@
  * through the Cloud API with your token.
  *
  * ```bash
- * WHATSAPP_TOKEN=… WHATSAPP_PHONE_NUMBER_ID=… MYNA_APP_SECRET=… MYNA_VERIFY_TOKEN=… \
+ * WHATSAPP_TOKEN=… WHATSAPP_PHONE_NUMBER_ID=… MYNA_APP_SECRET=… WHATSAPP_VERIFY_TOKEN=… \
  *   pnpm --filter ./examples/webhook-echo serve
  * ```
  *
@@ -20,7 +20,7 @@ export const SERVE_VARIABLES = [
   { name: 'WHATSAPP_TOKEN', what: 'access token of the development number' },
   { name: 'WHATSAPP_PHONE_NUMBER_ID', what: 'phone-number id to reply from' },
   { name: 'MYNA_APP_SECRET', what: 'app secret Meta signs webhooks with' },
-  { name: 'MYNA_VERIFY_TOKEN', what: 'verify token you gave Meta for the callback URL' },
+  { name: 'WHATSAPP_VERIFY_TOKEN', what: 'verify token you gave Meta for the callback URL' },
 ] as const;
 
 /** The port when `PORT` is not set. */
@@ -67,7 +67,7 @@ export async function serve(
   const echo = createEchoServer({
     client,
     appSecret: env.MYNA_APP_SECRET ?? '',
-    verifyToken: env.MYNA_VERIFY_TOKEN ?? '',
+    verifyToken: env.WHATSAPP_VERIFY_TOKEN ?? '',
     log,
   });
   echo.server.listen(port, '127.0.0.1');

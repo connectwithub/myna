@@ -361,21 +361,29 @@ For a failure that arrives later as a `failed` status webhook, give the `diagnos
 
 `createMynaMcpServer` builds the same server in your own process. It never reads `process.env`: pass options, or build them with `resolveMynaMcpConfig`, which applies the CLI's rules. Its options are `accessToken`, `phoneNumberId`, `businessAccountId`, `graphApiVersion`, `dryRun`, `allowedRecipients` (a list), `appSecret`, `webhookUrl`, `root`, `toolsets` (a list), `toolTimeoutMs`, `maxSendsPerMinute` and `httpToken`, as in the table above, and four for embedding and tests only: `maxConcurrentCalls`, `maxInlineBytes`, `log` (a function that takes one line; the default writes to stderr), `baseUrl` and `fetch`. Invalid options throw cloud-api's `ValidationError` with the path of each problem, such as `['allowedRecipients', 2]`, and never a secret.
 
-The server it returns has the SDK's `McpServer` as `server`, for connecting a transport of your choice; `info`, which holds the version, the mode, the ids, the allow list's size, the toolsets and the tool names, and no secret; `graph`, the dry run's fake Graph API, to see what the tools did; `serveStdio()`, which serves over the process's standard input and output and resolves when the input ends; `serveHttp()`; and `close()`, which stops the transports, the status loops and the fake. An SDK server connected directly to a transport speaks the 2025 protocol revisions; `serveStdio()` and `serveHttp()` negotiate the revision for each connection.
+The server it returns has two ways to reach its tools, resources and prompts. `createServer()` makes a new SDK `McpServer` for one connection, and is the factory to hand to the SDK's era-negotiating entries: `serveStdio(() => myna.createServer(), { transport })` from `@modelcontextprotocol/server/stdio`, for any transport, or `createMcpHandler(() => myna.createServer())` from `@modelcontextprotocol/server`, for HTTP. Those entries serve a client of either protocol era, 2025 or 2026-07-28. `server` is one `McpServer`, made once, for `server.connect(transport)`; connected directly like that, it speaks the 2025 revisions only. Either way, every connection shares one Graph client, one dry-run fake, one simulator and one set of limits. Import the SDK packages you use (`@modelcontextprotocol/server`, `@modelcontextprotocol/client`) as dependencies of your own.
+
+The server also has `info`, which holds the version, the mode, the ids, the allow list's size, the toolsets and the tool names, and no secret; `graph`, the dry run's fake Graph API, to see what the tools did; `serveStdio()`, which serves the process's standard input and output and resolves when the input ends, and `serveHttp()`, both through `createServer()`; and `close()`, which stops the transports, the status loops and the fake.
 
 <!-- example: embedding -->
 ```ts
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { createMynaMcpServer } from '@mynakit/mcp';
 
 // A dry run needs no token or ids: a fake Graph API in this process answers.
 const myna = await createMynaMcpServer({ dryRun: true, allowedRecipients: ['15550001111'] });
 
-// myna.server is the SDK's server. Connect any transport; here, an in-memory pair.
+// The SDK's era-negotiating entry, over an in-memory pair instead of stdio,
+// with a new SDK server from myna.createServer() for the connection.
 const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-await myna.server.connect(serverSide);
-const client = new Client({ name: 'my-agent', version: '1.0.0' });
+const connection = serveStdio(() => myna.createServer(), { transport: serverSide });
+const client = new Client(
+  { name: 'my-agent', version: '1.0.0' },
+  { versionNegotiation: { mode: 'auto' } },
+);
 await client.connect(clientSide);
+console.log(client.getProtocolEra()); // modern
 
 const report = await client.callTool({ name: 'doctor', arguments: {} });
 console.log((report.structuredContent as { ok: boolean }).ok); // true
@@ -397,6 +405,7 @@ console.log(refused.isError, detail?.type === 'text' ? JSON.parse(detail.text).e
 console.log(myna.graph?.accepted.length); // still 1
 
 await client.close();
+await connection.close();
 await myna.close();
 ```
 
@@ -425,7 +434,7 @@ The package also exports `TOOL_NAMES`, `TOOLSETS`, `RESOURCE_URIS` and `PROMPT_N
 
 ### stdio
 
-stdio is the default. Standard output carries MCP messages and nothing else: before the server starts, `console.log`, `console.info` and `console.debug` are redirected to standard error, so a stray log from any module cannot corrupt the stream. Logs go to standard error, and a start line says the package version, the mode, the phone-number id, the size of the allow list and the toolsets. When the input ends the server closes and the process exits 0. On SIGINT or SIGTERM it closes within 5 seconds and exits 0; if the shutdown takes longer it exits 1. From code, `await myna.serveStdio()` does the same on the process's standard input and output.
+stdio is the default. Standard output carries MCP messages and nothing else: before the server starts, `console.log`, `console.info` and `console.debug` are redirected to standard error, so a stray log from any module cannot corrupt the stream. Logs go to standard error, and a start line says the package version, the mode, the phone-number id, the size of the allow list and the toolsets. When the input ends the server closes and the process exits 0. On SIGINT or SIGTERM it closes within 5 seconds and exits 0; if the shutdown takes longer it exits 1, and the process ends no more than 5 seconds after that even if something still holds it open. From code, `await myna.serveStdio()` does the same on the process's standard input and output.
 
 ### HTTP mode
 
@@ -441,7 +450,7 @@ myna-mcp --http                                              # live: also needs 
 - **Loopback only.** `--host` is `127.0.0.1` (the default), `::1` or `localhost`. Anything else is a usage error, and `serveHttp()` throws `ValidationError`. There is no TLS, no CORS and no OAuth: no CORS headers are ever sent.
 - **A bearer token.** Loopback binding and the `Host` and `Origin` checks stop remote hosts and web pages, but not other processes or users on the same machine, and a live server can send messages and delete templates. So `MYNA_MCP_HTTP_TOKEN` is required in live mode, where the server refuses to start without it, and optional in a dry run. It is compared in constant time, and clients send it as `Authorization: Bearer <token>`.
 - **Checks in order.** Each request is checked before it reaches a tool: the path (404), the method, which must be POST (405, with `allow: POST`), `Host`, which must be the bound host or `localhost` with the port (403), `Origin`, which must be absent or a loopback origin with the port (403), the bearer token (401), and the body, at most 4 MiB (413).
-- **Stateless.** Every request gets a new SDK server over the shared client, fake, simulator and limits, answers with JSON and opens no stream. The send window and the concurrency limit belong to the process, so they are shared by every request.
+- **Stateless.** Every request, from a client of either protocol era, gets a new SDK server from `createServer()` over the shared client, fake, simulator and limits, and is answered with JSON; no stream is opened. The send window and the concurrency limit belong to the process, so they are shared by every request.
 
 <!-- example: http -->
 ```ts

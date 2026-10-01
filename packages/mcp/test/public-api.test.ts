@@ -1,6 +1,12 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type * as Mcp from '../src/index.js';
-import { PROMPT_NAMES, RESOURCE_URIS, TOOL_NAMES, TOOLSETS } from '../src/index.js';
+import {
+  createMynaMcpServer,
+  PROMPT_NAMES,
+  RESOURCE_URIS,
+  TOOL_NAMES,
+  TOOLSETS,
+} from '../src/index.js';
 
 // The published surface. Adding or removing an export, or changing a name in
 // these lists, is a deliberate change: update the lists in the same commit,
@@ -42,6 +48,11 @@ type TypeExports = [
   Mcp.Toolset,
   Mcp.TransportChoice,
 ];
+
+/** The members of `MynaMcpServer`, the object `createMynaMcpServer` resolves with. */
+const SERVER_METHODS = ['close', 'createServer', 'serveHttp', 'serveStdio'] as const;
+const SERVER_PROPERTIES = ['graph', 'info', 'server'] as const;
+type ServerMember = (typeof SERVER_METHODS)[number] | (typeof SERVER_PROPERTIES)[number];
 
 const EXPECTED_TOOL_NAMES = [
   'doctor',
@@ -89,6 +100,17 @@ describe('public API', () => {
   it('exports the listed types', () => {
     expectTypeOf<TypeExports>().toBeArray();
     expectTypeOf<TypeExports['length']>().toEqualTypeOf<20>();
+  });
+
+  it('pins the members of the server createMynaMcpServer returns', async () => {
+    expectTypeOf<keyof Mcp.MynaMcpServer>().toEqualTypeOf<ServerMember>();
+    const myna = await createMynaMcpServer({ dryRun: true, log: () => {} });
+    try {
+      for (const method of SERVER_METHODS) expect(typeof myna[method], method).toBe('function');
+      for (const property of SERVER_PROPERTIES) expect(myna[property], property).toBeDefined();
+    } finally {
+      await myna.close();
+    }
   });
 
   it('pins the tool names and their order', () => {

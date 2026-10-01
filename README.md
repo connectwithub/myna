@@ -6,10 +6,10 @@ TypeScript toolkit for building on the WhatsApp Cloud API. Typed, tested, and ho
 
 | Package | What it does | Status |
 |---|---|---|
-| [`@mynakit/cloud-api`](packages/cloud-api) | Typed client: messages, templates, media, typed errors, retries | in progress |
-| `@mynakit/webhooks` | Webhook router with signature checks and idempotent dispatch; local webhook simulator | planned |
-| `@mynakit/campaigns` | BullMQ campaign sender: rate limits, idempotent sends, pause/resume/cancel | planned |
-| `@mynakit/mcp` | MCP server exposing the client and simulator to agents and editors | planned |
+| [`@mynakit/cloud-api`](packages/cloud-api) | Typed client: messages, templates, media, typed errors, retries; a fake Graph API for tests | in progress |
+| [`@mynakit/webhooks`](packages/webhooks) | Webhook router with signature checks and idempotent dispatch; local webhook simulator and CLI | in progress |
+| [`@mynakit/campaigns`](packages/campaigns) | BullMQ campaign sender: rate limits, at most one accepted send per recipient, pause/resume/cancel | in progress |
+| [`@mynakit/mcp`](packages/mcp) | MCP server for one development number: send, template, media and simulator tools, an allow list and a dry run | in progress |
 
 ## Sixty seconds
 
@@ -29,6 +29,16 @@ try {
   else throw error;
 }
 ```
+
+## Examples
+
+Each runs from the repository root after `pnpm install` and `pnpm build`, with no Meta account.
+
+| Example | What it shows | Run |
+|---|---|---|
+| [`campaign-quickstart`](examples/campaign-quickstart/README.md) | A 40-recipient campaign against the fake Graph API, with no Redis | `pnpm --filter ./examples/campaign-quickstart start` |
+| [`webhook-echo`](examples/webhook-echo/README.md) | A webhook endpoint that marks each inbound text read and echoes it back, fed by the simulator | `pnpm --filter ./examples/webhook-echo start` |
+| [`mcp-dry-run`](examples/mcp-dry-run/README.md) | The MCP server in dry-run mode over stdio, driven by the MCP SDK's client | `pnpm --filter ./examples/mcp-dry-run start` |
 
 ## Why Myna
 
