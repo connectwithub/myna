@@ -73,6 +73,22 @@ describe('verifySignature', () => {
     });
   });
 
+  it('checks only the bytes of a view into a larger buffer', () => {
+    const backing = new Uint8Array(BODY.length + 8).fill(0x20);
+    backing.set(BODY, 4);
+    const view = backing.subarray(4, 4 + BODY.length);
+    expect(verifySignature(view, computeSignature(BODY, SECRET), SECRET)).toEqual({ ok: true });
+    expect(verifySignature(backing, computeSignature(BODY, SECRET), SECRET)).toEqual({
+      ok: false,
+      reason: 'mismatch',
+    });
+  });
+
+  it('accepts a Node Buffer as the body', () => {
+    const buffer = Buffer.from(BODY);
+    expect(verifySignature(buffer, computeSignature(BODY, SECRET), SECRET)).toEqual({ ok: true });
+  });
+
   it('refuses everything when no secret is given', () => {
     expect(verifySignature(BODY, computeSignature(BODY, SECRET), [])).toEqual({
       ok: false,
