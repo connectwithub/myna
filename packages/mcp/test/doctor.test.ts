@@ -2,6 +2,7 @@ import { createServer } from 'node:net';
 import { DEFAULT_GRAPH_API_VERSION } from '@mynakit/cloud-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DoctorCheck, DoctorReport } from '../src/index.js';
+import { findErrorNote } from '../src/knowledge/error-notes.js';
 import { DOCTOR_CHECK_IDS, DOCTOR_CHECKS, runDoctor } from '../src/tools/doctor.js';
 import { type Harness, type HarnessOptions, startHarness } from './support/harness.js';
 import { expectNoSecrets, TOKEN_CANARY } from './support/secrets.js';
@@ -184,6 +185,18 @@ describe('doctor in live mode', () => {
     const report = await doctor({ live: true, server: { graphApiVersion: 'v1.0' } });
     expect(report.byId.get('graph_api_version')).toMatchObject({ status: 'warn' });
     expect(report.byId.get('graph_api_version')?.message).toContain(DEFAULT_GRAPH_API_VERSION);
+  });
+
+  it('gives the error note’s hint for any other code Meta answers with', async () => {
+    harness = await startHarness({ live: true });
+    harness.graph.failNext({ kind: 'meta-error', status: 400, code: 131031 });
+    const report = await runDoctor(harness.runtime.ctx);
+    expect(report.checks.find((check) => check.id === 'phone_number')).toEqual({
+      id: 'phone_number',
+      status: 'fail',
+      message: expect.stringContaining('error 131031 (permanent)'),
+      hint: findErrorNote(131031)?.hint,
+    });
   });
 
   it('reports an unreachable Graph API', async () => {
