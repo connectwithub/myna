@@ -1,0 +1,14 @@
+# Secret scanning configuration. Default rules apply everywhere; the only
+# exception is the generic catch-all rule inside unit-test sources, where
+# synthetic token-shaped strings are used on purpose to test the scrubbers
+# and the fixture guards. Recorded fixtures (test/fixtures/**/*.json) are
+# never exempt.
+title = "myna"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+[rules.allowlist]
+paths = ['''packages/[^/]+/test/(.+/)?[^/]+\.test\.ts$''']
