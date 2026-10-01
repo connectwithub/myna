@@ -28,11 +28,11 @@ Myna is a set of small TypeScript packages for building on the WhatsApp Cloud AP
 | Package | Responsibility | Runtime deps |
 |---|---|---|
 | `@mynakit/cloud-api` | HTTP client for the Graph API endpoints WhatsApp uses: messages (every outbound type and mark-as-read), media, message templates, and the phone number with its business profile. Zod schemas for every request, response and webhook payload, including Meta's error body (`MetaErrorResponseSchema`); the error taxonomy. `/testing` ships an in-process fake Graph API. | `zod` |
-| `@mynakit/webhooks` | Verify handshake, signature check, normalise payloads into typed events, idempotent dispatch. Simulator: generate signed, realistic webhook payloads and post them to a local endpoint; replay recorded fixtures. | `cloud-api` |
+| `@mynakit/webhooks` | Framework-free webhook router: answers Meta's verification handshake, checks the signature over the raw bytes, splits payloads into typed events, claims a key per event so redeliveries are dropped, and dispatches to handlers. Two adapters: a Node `http` listener (which also serves Express) and a fetch handler (`Request` to `Response`). `@mynakit/webhooks/simulator` builds signed, realistic payloads for every event, turns sends to the fake Graph API into status webhooks, and replays recorded fixtures; the `myna-webhooks` CLI does the same from a shell. | `cloud-api` |
 | `@mynakit/campaigns` | Send one template to a large audience safely: batching, per-number and per-tenant rate limits, idempotent sends, error-driven retries, pause/resume/cancel, progress events, pricing and wallet hooks. | `cloud-api`, `bullmq` |
 | `@mynakit/mcp` | Model Context Protocol server exposing the client and simulator (send, templates, media, replay) for a development number. | `cloud-api`, `webhooks` |
 
-No package depends on a web framework. Webhook handlers take a raw body and headers and return a status; thin adapters for Node `http`, Express, Fastify and Next.js wrap that.
+No package depends on a web framework. The webhook router takes a raw body and headers and returns a status; two thin adapters wrap it, one for Node `http` (Express included) and one for fetch-style runtimes such as Next.js route handlers, Hono, Bun and Deno ([ADR 0006](adr/0006-webhook-router-and-dedupe.md)).
 
 ## Data flow
 
