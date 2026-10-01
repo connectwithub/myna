@@ -9,6 +9,7 @@ import type {
   WebhookError,
 } from '@mynakit/cloud-api';
 import { type ChangeContext, eventBase, fromUnixSeconds } from './base.js';
+import { classifyWebhookError } from './errors.js';
 import {
   accountUpdateKey,
   phoneNumberNameKey,
@@ -31,29 +32,43 @@ import type {
 } from './types.js';
 
 // Events of the fields other than messages and statuses. Each builder sets the
-// name, the key and the base fields, and keeps Meta's object on the event; the
-// fields derived from it are not set yet.
+// name, the key and the base fields, the fields derived from Meta's object, and
+// keeps the object itself as `update`. `occurredAt` is `entry.time`, except for
+// a user preference, which has its own timestamp.
 
-/** The event for one error of `value.errors`. It has no key. */
-export function platformErrorEvent(
-  _error: WebhookError,
-  change: ChangeContext,
-): PlatformErrorEvent {
+/**
+ * The event for one error of `value.errors`: the error, classified. It has no
+ * key, because Meta gives these errors no stable identifier.
+ */
+export function platformErrorEvent(error: WebhookError, change: ChangeContext): PlatformErrorEvent {
   const base = eventBase(change, 'platform.error', undefined, fromUnixSeconds(change.time));
-  return { ...base } as unknown as PlatformErrorEvent;
+  return { ...base, error: classifyWebhookError(error) };
 }
 
-/** The event for a `message_template_status_update` change. */
+/**
+ * The event for a `message_template_status_update` change. `templateId` is
+ * Meta's number as a string. `reason` is what Meta sent, which is `NONE` for an
+ * approval; Meta's `disable_info`, `other_info` and `rejection_info` are on
+ * `update`.
+ */
 export function templateStatusEvent(
   update: TemplateStatusUpdate,
   change: ChangeContext,
 ): TemplateStatusEvent {
   const key = templateStatusKey(String(update.message_template_id), update.event, change.time);
   const base = eventBase(change, 'template.status', key, fromUnixSeconds(change.time));
-  return { ...base, update } as unknown as TemplateStatusEvent;
+  return {
+    ...base,
+    templateId: String(update.message_template_id),
+    templateName: update.message_template_name,
+    language: update.message_template_language,
+    event: update.event,
+    reason: update.reason ?? undefined,
+    update,
+  };
 }
 
-/** The event for a `message_template_quality_update` change. */
+/** The event for a `message_template_quality_update` change. `templateId` is Meta's number as a string. */
 export function templateQualityEvent(
   update: TemplateQualityUpdate,
   change: ChangeContext,
@@ -64,10 +79,21 @@ export function templateQualityEvent(
     change.time,
   );
   const base = eventBase(change, 'template.quality', key, fromUnixSeconds(change.time));
-  return { ...base, update } as unknown as TemplateQualityEvent;
+  return {
+    ...base,
+    templateId: String(update.message_template_id),
+    previousScore: update.previous_quality_score,
+    newScore: update.new_quality_score,
+    update,
+  };
 }
 
-/** The event for a `template_category_update` change. */
+/**
+ * The event for a `template_category_update` change. An announcement of a coming
+ * change has `correctCategory` and `effectiveAt` (Meta's
+ * `category_update_timestamp`); a completed change has `previousCategory`.
+ * `templateId` is Meta's number as a string.
+ */
 export function templateCategoryEvent(
   update: TemplateCategoryUpdate,
   change: ChangeContext,
@@ -78,20 +104,35 @@ export function templateCategoryEvent(
     change.time,
   );
   const base = eventBase(change, 'template.category', key, fromUnixSeconds(change.time));
-  return { ...base, update } as unknown as TemplateCategoryEvent;
+  return {
+    ...base,
+    templateId: String(update.message_template_id),
+    newCategory: update.new_category,
+    previousCategory: update.previous_category,
+    correctCategory: update.correct_category,
+    effectiveAt: fromUnixSeconds(update.category_update_timestamp),
+    update,
+  };
 }
 
-/** The event for an `account_update` change. */
+/**
+ * The event for an `account_update` change. Meta's `violation_info`,
+ * `ban_info`, `restriction_info` and `waba_info` are on `update`.
+ */
 export function accountUpdateEvent(
   update: AccountUpdate,
   change: ChangeContext,
 ): AccountUpdateEvent {
   const key = accountUpdateKey(change.wabaId, update.event, change.time);
   const base = eventBase(change, 'account.update', key, fromUnixSeconds(change.time));
-  return { ...base, update } as unknown as AccountUpdateEvent;
+  return { ...base, event: update.event, update };
 }
 
-/** The event for a `phone_number_quality_update` change. */
+/**
+ * The event for a `phone_number_quality_update` change. The limits
+ * (`current_limit`, `old_limit`, `max_daily_conversations_per_business`) are on
+ * `update`, because Meta is replacing the first two with the third.
+ */
 export function phoneNumberQualityEvent(
   update: PhoneNumberQualityUpdate,
   change: ChangeContext,
@@ -103,10 +144,13 @@ export function phoneNumberQualityEvent(
     change.time,
   );
   const base = eventBase(change, 'phone_number.quality', key, fromUnixSeconds(change.time));
-  return { ...base, update } as unknown as PhoneNumberQualityEvent;
+  return { ...base, event: update.event, update };
 }
 
-/** The event for a `phone_number_name_update` change. */
+/**
+ * The event for a `phone_number_name_update` change. Meta's `rejection_reason`
+ * and the number's `display_phone_number` are on `update`.
+ */
 export function phoneNumberNameEvent(
   update: PhoneNumberNameUpdate,
   change: ChangeContext,
@@ -118,10 +162,19 @@ export function phoneNumberNameEvent(
     change.time,
   );
   const base = eventBase(change, 'phone_number.name', key, fromUnixSeconds(change.time));
-  return { ...base, update } as unknown as PhoneNumberNameEvent;
+  return {
+    ...base,
+    decision: update.decision,
+    requestedName: update.requested_verified_name,
+    update,
+  };
 }
 
-/** The event for one item of a `user_preferences` change. */
+/**
+ * The event for one item of a `user_preferences` change: who, what the
+ * preference is about, and `stop` or `resume`. `occurredAt` is the item's own
+ * timestamp, or `entry.time` when it has none. Meta's `detail` is on `update`.
+ */
 export function userPreferenceEvent(
   update: UserPreferencesUpdate['user_preferences'][number],
   change: ChangeContext,
@@ -129,7 +182,13 @@ export function userPreferenceEvent(
   const key = userPreferenceKey(update.wa_id, update.category, update.value, update.timestamp);
   const occurredAt = fromUnixSeconds(update.timestamp) ?? fromUnixSeconds(change.time);
   const base = eventBase(change, 'user.preference', key, occurredAt);
-  return { ...base, update } as unknown as UserPreferenceEvent;
+  return {
+    ...base,
+    waId: update.wa_id,
+    category: update.category,
+    preference: update.value,
+    update,
+  };
 }
 
 /** The event for a change Myna does not type. It has no key. */
