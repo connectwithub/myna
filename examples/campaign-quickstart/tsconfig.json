@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "paths": {
+      "@mynakit/cloud-api": ["../../packages/cloud-api/src/index.ts"],
+      "@mynakit/cloud-api/testing": ["../../packages/cloud-api/src/testing/index.ts"],
+      "@mynakit/campaigns": ["../../packages/campaigns/src/index.ts"]
+    }
+  },
+  "include": ["src", "test", "vitest.config.ts"]
+}
