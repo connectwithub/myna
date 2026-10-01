@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "paths": {
+      "@mynakit/cloud-api": ["../../packages/cloud-api/src/index.ts"],
+      "@mynakit/cloud-api/testing": ["../../packages/cloud-api/src/testing/index.ts"],
+      "@mynakit/webhooks": ["../../packages/webhooks/src/index.ts"],
+      "@mynakit/webhooks/simulator": ["../../packages/webhooks/src/simulator/index.ts"]
+    }
+  },
+  "include": ["src", "test", "vitest.config.ts"]
+}
