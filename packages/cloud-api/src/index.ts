@@ -13,6 +13,8 @@ export {
   classifyMetaError,
   type ErrorCategory,
   isKnownMetaErrorCode,
+  META_ERROR_CODES,
+  type MetaErrorCodeInfo,
 } from './errors/categories.js';
 export {
   AuthError,
@@ -120,8 +122,10 @@ export {
 export {
   type CreatedTemplate,
   type CreateTemplateInput,
+  CreateTemplateRequestSchema,
   CreateTemplateResponseSchema,
   type EditTemplateInput,
+  EditTemplateRequestSchema,
   type MessageTemplate,
   MessageTemplateSchema,
   TemplateListPageSchema,

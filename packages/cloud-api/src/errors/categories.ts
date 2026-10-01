@@ -139,3 +139,29 @@ function fromHttpStatus(
   if (isTransient === true) return 'transient';
   return 'permanent';
 }
+
+/** One code in Myna's table of Meta error codes, as {@link META_ERROR_CODES} lists it. */
+export interface MetaErrorCodeInfo {
+  /** Meta's error code, e.g. `131030`. */
+  readonly code: number;
+  /** The category {@link classifyMetaError} puts the code in. */
+  readonly category: ErrorCategory;
+  /** Whether {@link classifyMetaError} calls an error with this code retryable. */
+  readonly retryable: boolean;
+}
+
+/**
+ * Every code Myna's table names, in ascending order, with the category and the
+ * retry advice {@link classifyMetaError} gives it. It is built from the same
+ * table the classifier reads, so the two cannot disagree; codes that are not
+ * listed are classified from the HTTP status instead.
+ *
+ * ```ts
+ * const recipientCodes = META_ERROR_CODES.filter((entry) => entry.category === 'recipient');
+ * ```
+ */
+export const META_ERROR_CODES: ReadonlyArray<MetaErrorCodeInfo> = Object.freeze(
+  [...CODE_CATEGORIES.keys()]
+    .sort((a, b) => a - b)
+    .map((code): MetaErrorCodeInfo => Object.freeze({ code, ...classifyMetaError({ code }) })),
+);
