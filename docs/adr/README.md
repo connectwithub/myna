@@ -11,5 +11,6 @@ Decisions a contributor could reasonably question, in [MADR](https://adr.github.
 | [0005](0005-campaign-scheduling-model.md) | Atomic claims and run attempts instead of leader election | superseded by 0007 |
 | [0006](0006-webhook-router-and-dedupe.md) | Verify raw bytes, claim event keys before dispatch, answer within a time budget | accepted |
 | [0007](0007-one-job-per-recipient.md) | Enqueue one job per recipient, in batches | accepted |
+| [0008](0008-mcp-safety-model.md) | Guard the MCP server with explicit recipients, an allow list and a dry run | accepted |
 
 New record: copy the newest one, take the next number, keep the title an imperative phrase.
