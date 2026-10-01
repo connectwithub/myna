@@ -1,18 +1,43 @@
-import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { OutboundMessageSchema } from '../schemas/messages.js';
+import { HANDLER_ROUTES } from './handlers/index.js';
+import {
+  type AcceptedMessage,
+  createFakeState,
+  FAKE_DEFAULTS,
+  type FakeRoute,
+  type FakeState,
+  type FakeStoredMedia,
+  type FakeStoredTemplate,
+  normalisePhone,
+  OBJECT_PARAMS,
+  parseBody,
+  readBody,
+  sendError,
+  sendUnsupported,
+} from './state.js';
 
 export interface FakeGraphApiOptions {
   /** Token the fake accepts. Default `"test-access-token"`. */
   accessToken?: string;
   /** Phone-number id the fake owns. Default `"100000000000001"`. */
   phoneNumberId?: string;
+  /** Business account id the fake owns, for template management. Default `"200000000000001"`. */
+  businessAccountId?: string;
   /**
    * Mimic a Meta test number: only these recipients are accepted, others get
    * error 131030. Omit to accept any recipient.
    */
   allowedRecipients?: ReadonlyArray<string>;
+  /** Templates the business account starts with (and returns to on `reset()`), in list order. */
+  templates?: ReadonlyArray<FakeStoredTemplate>;
+  /** Page size of a template list request that sends no `limit`. Default 25. */
+  templatePageSize?: number;
+  /**
+   * Answer a template send that names a template or language the fake does not
+   * hold with error 132001, as Meta does. Default false: any template send is accepted.
+   */
+  strictTemplates?: boolean;
   /** Port to bind on 127.0.0.1. Default 0 (any free port). */
   port?: number;
 }
@@ -35,16 +60,13 @@ export type FakeFailure =
 
 export interface RecordedRequest {
   method: string;
+  /** Path without the query string. */
   path: string;
+  /** Query parameters; the last value wins when a name repeats. */
+  query: Record<string, string>;
   headers: IncomingMessage['headers'];
+  /** Parsed JSON, a `FormData` for multipart uploads, other bodies as text, `undefined` when empty. */
   body: unknown;
-}
-
-export interface AcceptedMessage {
-  id: string;
-  phoneNumberId: string;
-  payload: unknown;
-  acceptedAt: Date;
 }
 
 export interface FakeGraphApi {
@@ -52,16 +74,34 @@ export interface FakeGraphApi {
   readonly baseUrl: string;
   readonly accessToken: string;
   readonly phoneNumberId: string;
+  readonly businessAccountId: string;
   /** Every request received, in order. */
   readonly requests: ReadonlyArray<RecordedRequest>;
   /** Messages the fake accepted, in order. */
   readonly accepted: ReadonlyArray<AcceptedMessage>;
+  /** Mark-as-read requests the fake accepted, in order. Not counted in `accepted`. */
+  readonly readReceipts: ReadonlyArray<AcceptedMessage>;
+  /** Uploaded media by media id. Records are live, so a test can alter one. */
+  readonly media: ReadonlyMap<string, FakeStoredMedia>;
+  /** The business account's templates, in list order. */
+  readonly templates: ReadonlyArray<FakeStoredTemplate>;
   /** Fail the next request (queued; one failure per request). */
   failNext(failure: FakeFailure): void;
-  /** Clear recorded requests, accepted messages and queued failures. */
+  /**
+   * Clear recorded requests, accepted sends, read receipts, uploaded media and
+   * queued failures, and restore the seeded templates.
+   */
   reset(): void;
   close(): Promise<void>;
 }
+
+/** A route with its pattern split into segments. */
+export interface CompiledRoute {
+  route: FakeRoute;
+  segments: ReadonlyArray<string>;
+}
+
+const ROUTES = compileRoutes(HANDLER_ROUTES);
 
 /**
  * Start an in-process stand-in for the Graph API endpoints Myna uses. It speaks
@@ -69,11 +109,11 @@ export interface FakeGraphApi {
  * code can be exercised over real HTTP without a Meta account.
  */
 export async function startFakeGraphApi(options: FakeGraphApiOptions = {}): Promise<FakeGraphApi> {
-  const accessToken = options.accessToken ?? 'test-access-token';
-  const phoneNumberId = options.phoneNumberId ?? '100000000000001';
-  const allowed = options.allowedRecipients?.map(normalisePhone);
+  const templatePageSize = options.templatePageSize ?? FAKE_DEFAULTS.templatePageSize;
+  if (!Number.isInteger(templatePageSize) || templatePageSize < 1) {
+    throw new RangeError('templatePageSize must be a positive integer');
+  }
   const requests: RecordedRequest[] = [];
-  const accepted: AcceptedMessage[] = [];
   const failures: FakeFailure[] = [];
 
   const server = createServer((req, res) => {
@@ -81,17 +121,38 @@ export async function startFakeGraphApi(options: FakeGraphApiOptions = {}): Prom
       if (!res.headersSent) sendError(res, 500, { code: 1, message: 'Fake Graph API crashed' });
     });
   });
+  await new Promise<void>((resolve) => server.listen(options.port ?? 0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const { state, reset } = createFakeState({
+    baseUrl,
+    accessToken: options.accessToken ?? FAKE_DEFAULTS.accessToken,
+    phoneNumberId: options.phoneNumberId ?? FAKE_DEFAULTS.phoneNumberId,
+    businessAccountId: options.businessAccountId ?? FAKE_DEFAULTS.businessAccountId,
+    allowedRecipients: options.allowedRecipients?.map(normalisePhone),
+    templates: options.templates ?? [],
+    templatePageSize,
+    strictTemplates: options.strictTemplates ?? false,
+  });
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? '/', 'http://fake.local');
-    const raw = await readBody(req);
-    const body = parseJson(raw);
-    requests.push({ method: req.method ?? 'GET', path: url.pathname, headers: req.headers, body });
+    const url = new URL(req.url ?? '/', baseUrl);
+    const method = req.method ?? 'GET';
+    const rawBody = await readBody(req);
+    const body = await parseBody(rawBody, req.headers['content-type']);
+    requests.push({
+      method,
+      path: url.pathname,
+      query: Object.fromEntries(url.searchParams),
+      headers: req.headers,
+      body,
+    });
 
     const failure = failures.shift();
     if (failure) return fail(res, failure);
 
-    if (req.headers.authorization !== `Bearer ${accessToken}`) {
+    if (req.headers.authorization !== `Bearer ${state.accessToken}`) {
       return sendError(res, 401, {
         code: 190,
         type: 'OAuthException',
@@ -99,77 +160,39 @@ export async function startFakeGraphApi(options: FakeGraphApiOptions = {}): Prom
       });
     }
 
-    const match = /^\/v\d+\.\d+\/([^/]+)\/messages$/.exec(url.pathname);
-    if (req.method !== 'POST' || !match) {
-      return sendError(res, 400, {
-        code: 100,
-        error_subcode: 33,
-        type: 'GraphMethodException',
-        message: `Unsupported ${req.method} request.`,
-      });
-    }
-    if (decodeURIComponent(match[1] ?? '') !== phoneNumberId) {
-      return sendError(res, 400, {
-        code: 100,
-        error_subcode: 33,
-        type: 'GraphMethodException',
-        message: `Unsupported post request. Object with ID '${match[1]}' does not exist.`,
-      });
-    }
-
-    const parsed = OutboundMessageSchema.safeParse(body);
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      return sendError(res, 400, {
-        code: 100,
-        type: 'OAuthException',
-        message: '(#100) Invalid parameter',
-        error_data: {
-          messaging_product: 'whatsapp',
-          details: issue ? `${issue.path.join('.')}: ${issue.message}` : 'Invalid parameter',
-        },
-      });
-    }
-
-    const to = normalisePhone(parsed.data.to);
-    if (allowed && !allowed.includes(to)) {
-      return sendError(res, 400, {
-        code: 131030,
-        type: 'OAuthException',
-        message: '(#131030) Recipient phone number not in allowed list',
-        error_data: {
-          messaging_product: 'whatsapp',
-          details:
-            'Recipient phone number not in allowed list: Add recipient phone number to recipient list and try again.',
-        },
-      });
-    }
-
-    const id = `wamid.${randomBytes(24).toString('base64url')}`;
-    accepted.push({ id, phoneNumberId, payload: parsed.data, acceptedAt: new Date() });
-    sendJson(res, 200, {
-      messaging_product: 'whatsapp',
-      contacts: [{ input: parsed.data.to, wa_id: to }],
-      messages: [{ id }],
+    const match = matchRoute(ROUTES, method, url.pathname, state);
+    if (!match) return sendUnsupported(res, method, objectIdOf(url.pathname));
+    await match.route.handler({
+      state,
+      req: {
+        method: match.route.method,
+        url,
+        params: match.params,
+        headers: req.headers,
+        rawBody,
+        body,
+      },
+      res,
     });
   }
 
-  await new Promise<void>((resolve) => server.listen(options.port ?? 0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-
   return {
-    baseUrl: `http://127.0.0.1:${port}`,
-    accessToken,
-    phoneNumberId,
+    baseUrl,
+    accessToken: state.accessToken,
+    phoneNumberId: state.phoneNumberId,
+    businessAccountId: state.businessAccountId,
     requests,
-    accepted,
+    accepted: state.accepted,
+    readReceipts: state.readReceipts,
+    media: state.media,
+    templates: state.templates,
     failNext: (failure) => {
       failures.push(failure);
     },
     reset: () => {
       requests.length = 0;
-      accepted.length = 0;
       failures.length = 0;
+      reset();
     },
     close: () =>
       new Promise<void>((resolve, reject) => {
@@ -177,6 +200,65 @@ export async function startFakeGraphApi(options: FakeGraphApiOptions = {}): Prom
         server.close((err) => (err ? reject(err) : resolve()));
       }),
   };
+}
+
+/**
+ * Split route patterns into segments, refusing two routes that would claim the
+ * same requests (same method and shape, with the same object parameters).
+ */
+export function compileRoutes(routes: ReadonlyArray<FakeRoute>): CompiledRoute[] {
+  const seen = new Set<string>();
+  return routes.map((route) => {
+    const segments = splitPath(route.path);
+    const shape = segments.map((s) => (isParam(s) && !isObjectParam(s) ? ':' : s)).join('/');
+    const key = `${route.unversioned ? 'unversioned ' : ''}${route.method} /${shape}`;
+    if (seen.has(key)) throw new Error(`Two fake routes claim ${route.method} ${route.path}`);
+    seen.add(key);
+    return { route, segments };
+  });
+}
+
+/**
+ * Find the first route that matches a request path. Versioned routes match below
+ * a leading `/vNN.N` segment; unversioned routes match paths without one.
+ */
+export function matchRoute(
+  routes: ReadonlyArray<CompiledRoute>,
+  method: string,
+  pathname: string,
+  state: FakeState,
+): { route: FakeRoute; params: Record<string, string> } | undefined {
+  const parts = splitPath(pathname);
+  const versioned = isVersion(parts[0]);
+  const rest = versioned ? parts.slice(1) : parts;
+  for (const { route, segments } of routes) {
+    if (route.method !== method) continue;
+    if (Boolean(route.unversioned) === versioned || segments.length !== rest.length) continue;
+    const params = matchSegments(segments, rest, state);
+    if (params) return { route, params };
+  }
+  return undefined;
+}
+
+function matchSegments(
+  pattern: ReadonlyArray<string>,
+  parts: ReadonlyArray<string>,
+  state: FakeState,
+): Record<string, string> | undefined {
+  const params: Record<string, string> = {};
+  for (const [i, segment] of pattern.entries()) {
+    const part = parts[i] ?? '';
+    if (!isParam(segment)) {
+      if (segment !== part) return undefined;
+      continue;
+    }
+    const value = decode(part);
+    const name = segment.slice(1);
+    if (value === undefined) return undefined;
+    if (isObjectParam(segment) && !OBJECT_PARAMS[name]?.(value, state)) return undefined;
+    params[name] = value;
+  }
+  return params;
 }
 
 function fail(res: ServerResponse, failure: FakeFailure): void {
@@ -206,50 +288,34 @@ function fail(res: ServerResponse, failure: FakeFailure): void {
   }
 }
 
-function sendError(
-  res: ServerResponse,
-  status: number,
-  error: Record<string, unknown>,
-  retryAfterSeconds?: number,
-): void {
-  const headers: Record<string, string> = {};
-  if (retryAfterSeconds !== undefined) headers['retry-after'] = String(retryAfterSeconds);
-  sendJson(
-    res,
-    status,
-    { error: { ...error, fbtrace_id: randomBytes(8).toString('base64url') } },
-    headers,
-  );
+/** The object a Graph path addresses: the first segment after the version. */
+function objectIdOf(pathname: string): string | undefined {
+  const parts = splitPath(pathname);
+  const id = isVersion(parts[0]) ? parts[1] : undefined;
+  return id === undefined ? undefined : decode(id);
 }
 
-function sendJson(
-  res: ServerResponse,
-  status: number,
-  body: unknown,
-  headers: Record<string, string> = {},
-): void {
-  res.writeHead(status, { 'content-type': 'application/json', ...headers });
-  res.end(JSON.stringify(body));
+function splitPath(path: string): string[] {
+  return path.split('/').filter((s) => s !== '');
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
-  });
+function isVersion(segment: string | undefined): boolean {
+  return segment !== undefined && /^v\d+\.\d+$/.test(segment);
 }
 
-function parseJson(raw: string): unknown {
-  if (raw === '') return undefined;
+function isParam(segment: string): boolean {
+  return segment.startsWith(':');
+}
+
+function isObjectParam(segment: string): boolean {
+  return isParam(segment) && Object.hasOwn(OBJECT_PARAMS, segment.slice(1));
+}
+
+function decode(segment: string): string | undefined {
   try {
-    return JSON.parse(raw);
+    const value = decodeURIComponent(segment);
+    return value === '' ? undefined : value;
   } catch {
-    return raw;
+    return undefined;
   }
-}
-
-function normalisePhone(value: string): string {
-  return value.trim().replace(/^\+/, '');
 }

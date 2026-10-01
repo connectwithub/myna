@@ -38,6 +38,10 @@ export interface RequestOptions<S extends z.ZodType> {
   /** Path below the version segment, e.g. `"/123/messages"`. */
   path: string;
   query?: Record<string, string | number | boolean | undefined> | undefined;
+  /**
+   * Sent as JSON, except a `FormData`, which goes out as `multipart/form-data`
+   * exactly as given (fetch sets the boundary). A retry sends the same `FormData` again.
+   */
   body?: unknown;
   /** Schema the success body must satisfy. */
   schema: S;
@@ -76,11 +80,46 @@ export class GraphTransport {
 
   async request<S extends z.ZodType>(options: RequestOptions<S>): Promise<z.output<S>> {
     const url = this.#url(options.path, options.query);
+    return this.#withRetries(options.idempotent, () => this.#once(url, options));
+  }
+
+  /**
+   * GET an absolute URL that the Graph API handed out, such as a media download
+   * URL, and return the body as bytes. The token goes in the `Authorization`
+   * header, never in the URL. Retried like any read; failures map to the same
+   * errors as {@link GraphTransport.request}.
+   *
+   * The token is sent to whatever host the URL names, so pass only URLs that came
+   * from the Graph API.
+   */
+  async getBytes(
+    url: string,
+  ): Promise<{ bytes: Uint8Array; contentType: string | undefined; status: number }> {
+    if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) {
+      throw new MynaError('getBytes needs an absolute http(s) URL', { retryable: false });
+    }
+    const target = new URL(url);
+    // The query of a download URL is a signature; keep it out of error messages.
+    const label = `GET ${target.origin}${target.pathname}`;
+    return this.#withRetries(true, async () => {
+      const response = await this.#fetchOnce(target.href, { method: 'GET' }, label, true);
+      const buffer = await readResponse(response, (r) => r.arrayBuffer(), label, true);
+      const bytes = new Uint8Array(buffer);
+      if (!response.ok) throw toMetaApiError(response, parseJson(new TextDecoder().decode(bytes)));
+      return {
+        bytes,
+        contentType: response.headers.get('content-type') ?? undefined,
+        status: response.status,
+      };
+    });
+  }
+
+  async #withRetries<T>(idempotent: boolean, attemptOnce: () => Promise<T>): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.#once(url, options);
+        return await attemptOnce();
       } catch (error) {
-        const wait = this.#retryDelay(error, attempt, options.idempotent);
+        const wait = this.#retryDelay(error, attempt, idempotent);
         if (wait === undefined) throw error;
         await sleep(wait);
       }
@@ -97,36 +136,23 @@ export class GraphTransport {
   }
 
   async #once<S extends z.ZodType>(url: string, options: RequestOptions<S>): Promise<z.output<S>> {
-    const headers: Record<string, string> = { authorization: `Bearer ${this.#accessToken}` };
-    let body: string | undefined;
-    if (options.body !== undefined) {
-      headers['content-type'] = 'application/json';
-      body = JSON.stringify(options.body);
-    }
-
-    let response: Response;
-    try {
-      response = await this.#fetch(url, {
-        method: options.method,
-        headers,
-        body: body ?? null,
-        signal: AbortSignal.timeout(this.#timeoutMs),
-      });
-    } catch (cause) {
-      throw new NetworkError(`${options.method} ${options.path} failed before a response arrived`, {
-        deliveryUnknown: !options.idempotent,
-        cause,
-      });
-    }
-
-    const parsed = await readJson(response);
+    const label = `${options.method} ${options.path}`;
+    const response = await this.#fetchOnce(
+      url,
+      { method: options.method, ...encodeBody(options.body) },
+      label,
+      options.idempotent,
+    );
+    const parsed = parseJson(
+      await readResponse(response, (r) => r.text(), label, options.idempotent),
+    );
 
     if (!response.ok) {
       // A 5xx without a Meta error object came from a gateway, not from Meta, so a
       // send may have been accepted. Meta's own errors and bare 4xx are definite.
       if (!options.idempotent && response.status >= 500 && extractErrorBody(parsed) === undefined) {
         throw new NetworkError(
-          `${options.method} ${options.path} got HTTP ${response.status} from an intermediary, not from Meta; delivery is unknown`,
+          `${label} got HTTP ${response.status} from an intermediary, not from Meta; delivery is unknown`,
           { deliveryUnknown: true, httpStatus: response.status },
         );
       }
@@ -135,16 +161,35 @@ export class GraphTransport {
 
     const result = options.schema.safeParse(parsed);
     if (!result.success) {
-      throw new UnexpectedResponseError(
-        `${options.method} ${options.path} returned a body Myna does not recognise`,
-        {
-          httpStatus: response.status,
-          responseBody: parsed,
-          issues: result.error.issues.map((i) => ({ path: i.path, message: i.message })),
-        },
-      );
+      throw new UnexpectedResponseError(`${label} returned a body Myna does not recognise`, {
+        httpStatus: response.status,
+        responseBody: parsed,
+        issues: result.error.issues.map((i) => ({ path: i.path, message: i.message })),
+      });
     }
     return result.data;
+  }
+
+  /** One fetch with the token and the timeout. A failure before any response is a `NetworkError`. */
+  async #fetchOnce(
+    url: string,
+    init: { method: string; headers?: Record<string, string>; body?: string | FormData },
+    label: string,
+    idempotent: boolean,
+  ): Promise<Response> {
+    try {
+      return await this.#fetch(url, {
+        method: init.method,
+        headers: { authorization: `Bearer ${this.#accessToken}`, ...init.headers },
+        body: init.body ?? null,
+        signal: AbortSignal.timeout(this.#timeoutMs),
+      });
+    } catch (cause) {
+      throw new NetworkError(`${label} failed before a response arrived`, {
+        deliveryUnknown: !idempotent,
+        cause,
+      });
+    }
   }
 
   #url(path: string, query: RequestOptions<z.ZodType>['query']): string {
@@ -159,8 +204,33 @@ export class GraphTransport {
 /** Code used when a failed response carried no Meta error object (e.g. a proxy error page). */
 export const NO_META_CODE = -1;
 
-async function readJson(response: Response): Promise<unknown> {
-  const text = await response.text();
+function encodeBody(body: unknown): { headers?: Record<string, string>; body?: string | FormData } {
+  if (body === undefined) return {};
+  if (body instanceof FormData) return { body };
+  return { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+/**
+ * Read a response body. The connection can still drop (or the timeout fire)
+ * after the status line arrived; that is a `NetworkError` like a failed fetch.
+ */
+async function readResponse<T>(
+  response: Response,
+  read: (response: Response) => Promise<T>,
+  label: string,
+  idempotent: boolean,
+): Promise<T> {
+  try {
+    return await read(response);
+  } catch (cause) {
+    throw new NetworkError(`${label} lost its connection while reading the response`, {
+      deliveryUnknown: !idempotent,
+      cause,
+    });
+  }
+}
+
+function parseJson(text: string): unknown {
   if (text === '') return undefined;
   try {
     return JSON.parse(text);

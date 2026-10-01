@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   AuthError,
   GraphTransport,
+  MynaError,
   NetworkError,
   PermanentError,
   RateLimitError,
@@ -203,5 +204,169 @@ describe('GraphTransport', () => {
     expect(JSON.stringify({ ...error, message: error.message, stack: error.stack })).not.toContain(
       TOKEN,
     );
+  });
+});
+
+function brokenBody(status = 200): Response {
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.error(new TypeError('terminated'));
+    },
+  });
+  return new Response(stream, { status });
+}
+
+describe('GraphTransport: reading the response', () => {
+  it('marks a send whose response broke off as delivery-unknown and does not retry', async () => {
+    const fetch = vi.fn(async () => brokenBody());
+    const error = await transport(fetch)
+      .request(post)
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(NetworkError);
+    expect(error.deliveryUnknown).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a read whose response broke off', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(brokenBody())
+      .mockResolvedValueOnce(json(200, { ok: true }));
+    await expect(transport(fetch).request(get)).resolves.toEqual({ ok: true });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('GraphTransport: FormData bodies', () => {
+  function upload() {
+    const form = new FormData();
+    form.set('messaging_product', 'whatsapp');
+    form.set('type', 'image/png');
+    form.set('file', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }), 'a.png');
+    return {
+      form,
+      request: {
+        method: 'POST',
+        path: '/1/media',
+        body: form,
+        schema: OkSchema,
+        idempotent: true,
+      } as const,
+    };
+  }
+
+  /** The multipart body fetch would send for these init options, parsed back. */
+  async function sentForm(init: RequestInit): Promise<FormData> {
+    return new Request('https://graph.test/', {
+      method: 'POST',
+      body: init.body ?? null,
+    }).formData();
+  }
+
+  it('sends the form as given, without JSON encoding or a content type', async () => {
+    const fetch = vi.fn(async () => json(200, { ok: true }));
+    const { form, request } = upload();
+    await transport(fetch).request(request);
+
+    const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.body).toBe(form);
+    expect(init.headers).toEqual({ authorization: `Bearer ${TOKEN}` });
+  });
+
+  it('re-sends the same form intact after a dropped connection', async () => {
+    const files: number[][] = [];
+    const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const file = (await sentForm(init ?? {})).get('file') as File;
+      files.push([...new Uint8Array(await file.arrayBuffer())]);
+      if (files.length === 1) throw new TypeError('fetch failed');
+      return json(200, { ok: true });
+    });
+    const { form, request } = upload();
+    await expect(transport(fetch).request(request)).resolves.toEqual({ ok: true });
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect((fetch.mock.calls[1] as unknown as [string, RequestInit])[1].body).toBe(form);
+    expect(files).toEqual([
+      [137, 80, 78, 71],
+      [137, 80, 78, 71],
+    ]);
+  });
+});
+
+describe('GraphTransport.getBytes', () => {
+  const MEDIA_URL = 'https://lookaside.test/whatsapp_business/attachments/?mid=1&hash=sig-value';
+
+  it('returns the bytes, content type and status, sending the token only in the header', async () => {
+    const fetch = vi.fn(
+      async () =>
+        new Response(new Uint8Array([1, 2, 3]), {
+          status: 200,
+          headers: { 'content-type': 'image/png' },
+        }),
+    );
+    const result = await transport(fetch).getBytes(MEDIA_URL);
+
+    expect(result).toEqual({
+      bytes: new Uint8Array([1, 2, 3]),
+      contentType: 'image/png',
+      status: 200,
+    });
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(MEDIA_URL);
+    expect(url).not.toContain(TOKEN);
+    expect(init.method).toBe('GET');
+    expect(init.headers).toEqual({ authorization: `Bearer ${TOKEN}` });
+  });
+
+  it('maps a 404 with a Meta error body to PermanentError, keeping the URL query out of it', async () => {
+    const fetch = vi.fn(async () => metaError(404, 100));
+    const error = await transport(fetch)
+      .getBytes(MEDIA_URL)
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(PermanentError);
+    expect(error.code).toBe(100);
+    expect(error.httpStatus).toBe(404);
+    expect(error.message).not.toContain('sig-value');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a bare gateway 5xx and a dropped connection, like any read', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('bad gateway', { status: 502 }))
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce(new Response(new Uint8Array([9]), { status: 200 }));
+    const result = await transport(fetch).getBytes(MEDIA_URL);
+    expect(result.bytes).toEqual(new Uint8Array([9]));
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('retries when the body breaks off mid-download', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(brokenBody())
+      .mockResolvedValueOnce(new Response(new Uint8Array([7]), { status: 200 }));
+    const result = await transport(fetch).getBytes(MEDIA_URL);
+    expect(result.bytes).toEqual(new Uint8Array([7]));
+  });
+
+  it('surfaces a bare 4xx as an API error without retrying', async () => {
+    const fetch = vi.fn(async () => new Response('gone', { status: 403 }));
+    const error = await transport(fetch)
+      .getBytes(MEDIA_URL)
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(AuthError);
+    expect(error.code).toBe(-1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a relative path', '/whatsapp_business/attachments/'],
+    ['a non-http scheme', 'file:///etc/hosts'],
+    ['text that is not a URL', 'not a url'],
+  ])('refuses %s without calling fetch', async (_label, url) => {
+    const fetch = vi.fn();
+    await expect(transport(fetch).getBytes(url)).rejects.toBeInstanceOf(MynaError);
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

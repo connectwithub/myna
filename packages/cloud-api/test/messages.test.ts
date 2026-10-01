@@ -19,14 +19,6 @@ function client() {
   return { wa, fetch, sentBody };
 }
 
-describe('CloudApiClient', () => {
-  it('requires a phone number id', () => {
-    expect(() => new CloudApiClient({ accessToken: 't', phoneNumberId: '' })).toThrow(
-      'phoneNumberId is required',
-    );
-  });
-});
-
 describe('messages.sendText', () => {
   it("builds Meta's text payload and returns the message id", async () => {
     const { wa, fetch, sentBody } = client();

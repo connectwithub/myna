@@ -1,5 +1,4 @@
-import type { z } from 'zod';
-import { UnexpectedResponseError, ValidationError } from '../errors/errors.js';
+import { UnexpectedResponseError } from '../errors/errors.js';
 import {
   type OutboundMessage,
   OutboundMessageSchema,
@@ -7,6 +6,7 @@ import {
   SendMessageResponseSchema,
 } from '../schemas/messages.js';
 import type { GraphTransport } from '../transport/transport.js';
+import { parseOrThrow } from './shared.js';
 
 /** What a successful send returns. */
 export interface SentMessage {
@@ -88,19 +88,4 @@ export class MessagesApi {
       ...(input.callbackData === undefined ? {} : { biz_opaque_callback_data: input.callbackData }),
     });
   }
-}
-
-function parseOrThrow<S extends z.ZodType>(
-  schema: S,
-  value: unknown,
-  message: string,
-): z.output<S> {
-  const result = schema.safeParse(value);
-  if (!result.success) {
-    throw new ValidationError(
-      message,
-      result.error.issues.map((i) => ({ path: i.path, message: i.message })),
-    );
-  }
-  return result.data;
 }

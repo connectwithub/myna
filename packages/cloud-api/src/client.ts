@@ -1,5 +1,8 @@
 import { MynaError } from './errors/errors.js';
+import { MediaApi } from './resources/media.js';
 import { MessagesApi } from './resources/messages.js';
+import { BusinessProfileApi, PhoneNumberApi } from './resources/phone-number.js';
+import { TemplatesApi } from './resources/templates.js';
 import { GraphTransport, type TransportOptions } from './transport/transport.js';
 
 export interface CloudApiClientOptions extends TransportOptions {
@@ -9,6 +12,11 @@ export interface CloudApiClientOptions extends TransportOptions {
    * account id — those are different ids and Meta answers with error 100/33.
    */
   phoneNumberId: string;
+  /**
+   * The WhatsApp Business Account id that owns the phone number. Needed only for
+   * template management; sending does not use it.
+   */
+  businessAccountId?: string | undefined;
 }
 
 /**
@@ -21,7 +29,14 @@ export interface CloudApiClientOptions extends TransportOptions {
  */
 export class CloudApiClient {
   readonly phoneNumberId: string;
+  /** The business account id, when one was configured. */
+  readonly businessAccountId: string | undefined;
   readonly messages: MessagesApi;
+  readonly media: MediaApi;
+  /** Template management on the business account. Needs `businessAccountId`. */
+  readonly templates: TemplatesApi;
+  readonly phoneNumber: PhoneNumberApi;
+  readonly businessProfile: BusinessProfileApi;
   /** The underlying transport, for Graph calls Myna does not wrap yet. */
   readonly transport: GraphTransport;
 
@@ -30,7 +45,12 @@ export class CloudApiClient {
       throw new MynaError('phoneNumberId is required', { retryable: false });
     }
     this.phoneNumberId = options.phoneNumberId;
+    this.businessAccountId = options.businessAccountId;
     this.transport = new GraphTransport(options);
     this.messages = new MessagesApi(this.transport, options.phoneNumberId);
+    this.media = new MediaApi(this.transport, options.phoneNumberId);
+    this.templates = new TemplatesApi(this.transport, options.businessAccountId);
+    this.phoneNumber = new PhoneNumberApi(this.transport, options.phoneNumberId);
+    this.businessProfile = new BusinessProfileApi(this.transport, options.phoneNumberId);
   }
 }

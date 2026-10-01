@@ -1,6 +1,7 @@
 export { CloudApiClient, type CloudApiClientOptions } from './client.js';
 export * from './errors/index.js';
 export { MessagesApi, type SendTextInput, type SentMessage } from './resources/messages.js';
+export { type SuccessResponse, SuccessResponseSchema } from './schemas/common.js';
 export { LIMITS } from './schemas/limits.js';
 export {
   type OutboundMessage,

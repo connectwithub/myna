@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!**/dist", "!**/coverage", "!docs/api"]
+    "includes": ["**", "!**/dist", "!**/coverage", "!docs/api", "!**/test/fixtures"]
   },
   "formatter": {
     "enabled": true,

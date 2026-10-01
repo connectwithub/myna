@@ -55,6 +55,7 @@ A `200` from Meta means the message was **accepted**, not delivered. Delivery, r
 |---|---|---|
 | `accessToken` | required | never logged or attached to errors |
 | `phoneNumberId` | required | |
+| `businessAccountId` | none | the WhatsApp Business Account id; needed only for template management |
 | `apiVersion` | `DEFAULT_GRAPH_API_VERSION` | e.g. `"v25.0"` |
 | `retry` | `{ maxAttempts: 3, baseDelayMs: 500, maxDelayMs: 30000 }` | `false` disables |
 | `timeoutMs` | `30000` | per attempt |
@@ -79,6 +80,8 @@ await wa.messages.sendText({ to: '15550001111', body: 'hi' });
 console.log(graph.accepted.length); // 1
 await graph.close();
 ```
+
+The fake owns one phone number (`100000000000001`) and one business account (`200000000000001`) unless you pass `phoneNumberId` or `businessAccountId`, and answers anything else with Meta's error 100/33. `graph.requests` logs every call with its path, query and body (multipart uploads as `FormData`), and `graph.reset()` clears everything between tests.
 
 ## Not yet
 
