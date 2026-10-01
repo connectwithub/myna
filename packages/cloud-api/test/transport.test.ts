@@ -2,12 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   AuthError,
+  DEFAULT_GRAPH_BASE_URL,
+  DEFAULT_TRUSTED_HOSTS,
   GraphTransport,
   MynaError,
   NetworkError,
   PermanentError,
   RateLimitError,
   TransientError,
+  type TransportOptions,
   UnexpectedResponseError,
 } from '../src/index.js';
 
@@ -294,7 +297,18 @@ describe('GraphTransport: FormData bodies', () => {
 });
 
 describe('GraphTransport.getBytes', () => {
-  const MEDIA_URL = 'https://lookaside.test/whatsapp_business/attachments/?mid=1&hash=sig-value';
+  const MEDIA_URL =
+    'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1&hash=sig-value';
+
+  const okBytes = () => new Response(new Uint8Array([1]), { status: 200 });
+  const transportWith = (fetch: typeof globalThis.fetch, options: Partial<TransportOptions> = {}) =>
+    new GraphTransport({
+      accessToken: TOKEN,
+      baseUrl: 'https://graph.test/',
+      fetch,
+      retry: false,
+      ...options,
+    });
 
   it('returns the bytes, content type and status, sending the token only in the header', async () => {
     const fetch = vi.fn(
@@ -368,5 +382,117 @@ describe('GraphTransport.getBytes', () => {
     const fetch = vi.fn();
     await expect(transport(fetch).getBytes(url)).rejects.toBeInstanceOf(MynaError);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  describe('which hosts receive the access token', () => {
+    it('trusts the host of its own baseUrl, so the fake Graph API can serve downloads', async () => {
+      const fetch = vi.fn(async () => okBytes());
+      await transportWith(fetch, { baseUrl: 'http://127.0.0.1:4010' }).getBytes(
+        'http://127.0.0.1:4010/media/1?sig=x',
+      );
+      await transportWith(fetch).getBytes('https://graph.test/media/1');
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1',
+      'https://scontent.xx.fbcdn.net/v/t1/photo.jpg',
+      'https://mmg.whatsapp.net/d/f/file.enc',
+      'https://media.whatsapp.com/file',
+      'https://facebook.com/file',
+      'https://LOOKASIDE.FBSBX.COM/file',
+    ])('trusts the media hosts Meta uses by default: %s', async (url) => {
+      const fetch = vi.fn(async () => okBytes());
+      await transportWith(fetch).getBytes(url);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('exports the default list frozen', () => {
+      expect(DEFAULT_TRUSTED_HOSTS).toEqual([
+        'facebook.com',
+        'fbcdn.net',
+        'fbsbx.com',
+        'whatsapp.net',
+        'whatsapp.com',
+      ]);
+      expect(Object.isFrozen(DEFAULT_TRUSTED_HOSTS)).toBe(true);
+    });
+
+    it.each([
+      ['an unrelated host', 'https://evil.example/media?hash=sig-value'],
+      ['a host that only ends with a trusted name', 'https://notfbsbx.com/x'],
+      ['a trusted name used as a subdomain of another host', 'https://fbsbx.com.evil.example/x'],
+      ['a trusted name placed in the user info', 'https://lookaside.fbsbx.com@evil.example/x'],
+      ['a trusted name only in the path', 'https://evil.example/lookaside.fbsbx.com/x'],
+      ['an IP address', 'http://10.0.0.5/x'],
+    ])('refuses %s without calling fetch', async (_label, url) => {
+      const fetch = vi.fn(async () => okBytes());
+      const error = await transportWith(fetch)
+        .getBytes(url)
+        .catch((e) => e);
+      expect(error).toBeInstanceOf(MynaError);
+      expect(error.retryable).toBe(false);
+      expect(error.message).toContain('refusing to send the access token to');
+      expect(error.message).toContain(new URL(url).hostname);
+      expect(error.message).not.toContain('sig-value');
+      expect(error.message).not.toContain(TOKEN);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a default trusted host', 'http://lookaside.fbsbx.com/x?hash=sig-value', undefined],
+      ['a host added through trustedHosts', 'http://cdn.example.org/x', ['example.org']],
+    ])('refuses plain http to %s without calling fetch', async (_label, url, trustedHosts) => {
+      const fetch = vi.fn(async () => okBytes());
+      const error = await transportWith(fetch, { trustedHosts })
+        .getBytes(url)
+        .catch((e) => e);
+      expect(error).toBeInstanceOf(MynaError);
+      expect(error.retryable).toBe(false);
+      expect(error.message).toContain('refusing to send the access token over plain http to');
+      expect(error.message).toContain(new URL(url).hostname);
+      expect(error.message).not.toContain('sig-value');
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('allows plain http to the baseUrl host, as the fake Graph API on 127.0.0.1 needs', async () => {
+      const fetch = vi.fn(async () => okBytes());
+      const result = await transportWith(fetch, { baseUrl: 'http://127.0.0.1:4010' }).getBytes(
+        'http://127.0.0.1:4010/x',
+      );
+      expect(result.bytes).toEqual(new Uint8Array([1]));
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses plain http even to the host of an https baseUrl', async () => {
+      const fetch = vi.fn(async () => okBytes());
+      const error = await transportWith(fetch, { baseUrl: DEFAULT_GRAPH_BASE_URL })
+        .getBytes('http://graph.facebook.com/x')
+        .catch((e) => e);
+      expect(error).toBeInstanceOf(MynaError);
+      expect(error.retryable).toBe(false);
+      expect(error.message).toContain('refusing to send the access token over plain http to');
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('trusts extra hosts named in trustedHosts, their subdomains, and still the defaults', async () => {
+      const fetch = vi.fn(async () => okBytes());
+      const custom = transportWith(fetch, { trustedHosts: ['example.org'] });
+      await custom.getBytes('https://cdn.example.org/x');
+      await custom.getBytes('https://example.org/x');
+      await custom.getBytes(MEDIA_URL);
+      expect(fetch).toHaveBeenCalledTimes(3);
+
+      await expect(custom.getBytes('https://notexample.org/x')).rejects.toBeInstanceOf(MynaError);
+      expect(fetch).toHaveBeenCalledTimes(3);
+    });
+
+    it('matches host names without regard to letter case, in the URL and in trustedHosts', async () => {
+      const fetch = vi.fn(async () => okBytes());
+      const custom = transportWith(fetch, { trustedHosts: ['Example.ORG'] });
+      await custom.getBytes('https://CDN.Example.Org/x');
+      await custom.getBytes('https://cdn.example.org/x');
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
   });
 });

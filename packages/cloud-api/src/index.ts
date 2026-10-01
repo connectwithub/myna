@@ -17,6 +17,7 @@ export { DEFAULT_RETRY_POLICY, type RetryPolicy } from './transport/retry.js';
 export {
   DEFAULT_GRAPH_API_VERSION,
   DEFAULT_GRAPH_BASE_URL,
+  DEFAULT_TRUSTED_HOSTS,
   GraphTransport,
   NO_META_CODE,
   type RequestOptions,

@@ -18,6 +18,20 @@ import {
 export const DEFAULT_GRAPH_API_VERSION = 'v25.0';
 export const DEFAULT_GRAPH_BASE_URL = 'https://graph.facebook.com';
 
+/**
+ * Hostname suffixes {@link GraphTransport.getBytes} sends the access token to by
+ * default: the hosts Meta's media download URLs are served from. A suffix matches
+ * the hostname itself or any subdomain of it (`fbsbx.com` matches
+ * `lookaside.fbsbx.com`, not `notfbsbx.com`).
+ */
+export const DEFAULT_TRUSTED_HOSTS: ReadonlyArray<string> = Object.freeze([
+  'facebook.com',
+  'fbcdn.net',
+  'fbsbx.com',
+  'whatsapp.net',
+  'whatsapp.com',
+]);
+
 export interface TransportOptions {
   /** A system-user or business-integration token. Never logged or attached to errors. */
   accessToken: string;
@@ -31,6 +45,13 @@ export interface TransportOptions {
   timeoutMs?: number | undefined;
   /** Retry policy, or `false` to make exactly one attempt. */
   retry?: Partial<RetryPolicy> | false | undefined;
+  /**
+   * Hostname suffixes `getBytes` may send the access token to, in addition to
+   * {@link DEFAULT_TRUSTED_HOSTS}. `"example.org"` matches `example.org` and
+   * `cdn.example.org`, in any letter case, but not `notexample.org`. The host of
+   * `baseUrl` is always trusted.
+   */
+  trustedHosts?: ReadonlyArray<string> | undefined;
 }
 
 export interface RequestOptions<S extends z.ZodType> {
@@ -62,6 +83,9 @@ export class GraphTransport {
   readonly #fetch: typeof fetch;
   readonly #timeoutMs: number;
   readonly #retry: RetryPolicy;
+  readonly #baseHost: string | undefined;
+  readonly #baseIsPlainHttp: boolean;
+  readonly #trustedHosts: ReadonlyArray<string>;
 
   constructor(options: TransportOptions) {
     if (!options.accessToken) {
@@ -76,6 +100,12 @@ export class GraphTransport {
       options.retry === false
         ? { ...DEFAULT_RETRY_POLICY, maxAttempts: 1 }
         : { ...DEFAULT_RETRY_POLICY, ...options.retry };
+    const base = URL.canParse(this.baseUrl) ? new URL(this.baseUrl) : undefined;
+    this.#baseHost = base && hostOf(base);
+    this.#baseIsPlainHttp = base?.protocol === 'http:';
+    this.#trustedHosts = [...DEFAULT_TRUSTED_HOSTS, ...(options.trustedHosts ?? [])]
+      .map(normalizeHost)
+      .filter((suffix) => suffix !== '');
   }
 
   async request<S extends z.ZodType>(options: RequestOptions<S>): Promise<z.output<S>> {
@@ -89,8 +119,14 @@ export class GraphTransport {
    * header, never in the URL. Retried like any read; failures map to the same
    * errors as {@link GraphTransport.request}.
    *
-   * The token is sent to whatever host the URL names, so pass only URLs that came
-   * from the Graph API.
+   * The token goes only to the host of the transport's `baseUrl` or to a trusted
+   * host: the hostname equals, or is a subdomain of, an entry in
+   * {@link DEFAULT_TRUSTED_HOSTS} or {@link TransportOptions.trustedHosts}
+   * (which extends the default list). Any other host is refused with a
+   * non-retryable `MynaError` before a request is made. The URL must also use
+   * `https:`; plain `http:` is allowed only for the `baseUrl` host when `baseUrl`
+   * itself is `http:` (the fake Graph API on 127.0.0.1). Trust is decided by
+   * hostname alone, not port, so still pass only URLs that came from the Graph API.
    */
   async getBytes(
     url: string,
@@ -99,6 +135,22 @@ export class GraphTransport {
       throw new MynaError('getBytes needs an absolute http(s) URL', { retryable: false });
     }
     const target = new URL(url);
+    const host = hostOf(target);
+    const isBaseHost = host === this.#baseHost;
+    if (!isBaseHost && !this.#isTrustedSuffix(host)) {
+      throw new MynaError(
+        `refusing to send the access token to ${target.hostname}; it is not the baseUrl host or a trusted host`,
+        { retryable: false },
+      );
+    }
+    if (target.protocol !== 'https:' && !(isBaseHost && this.#baseIsPlainHttp)) {
+      throw new MynaError(
+        `refusing to send the access token over plain http to ${target.hostname}`,
+        {
+          retryable: false,
+        },
+      );
+    }
     // The query of a download URL is a signature; keep it out of error messages.
     const label = `GET ${target.origin}${target.pathname}`;
     return this.#withRetries(true, async () => {
@@ -112,6 +164,10 @@ export class GraphTransport {
         status: response.status,
       };
     });
+  }
+
+  #isTrustedSuffix(host: string): boolean {
+    return this.#trustedHosts.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
   }
 
   async #withRetries<T>(idempotent: boolean, attemptOnce: () => Promise<T>): Promise<T> {
@@ -203,6 +259,18 @@ export class GraphTransport {
 
 /** Code used when a failed response carried no Meta error object (e.g. a proxy error page). */
 export const NO_META_CODE = -1;
+
+/** Lower-case a hostname and drop surrounding dots, so `Example.ORG.` equals `example.org`. */
+function normalizeHost(host: string): string {
+  return host
+    .trim()
+    .toLowerCase()
+    .replace(/^\.+|\.+$/g, '');
+}
+
+function hostOf(url: URL): string {
+  return normalizeHost(url.hostname);
+}
 
 function encodeBody(body: unknown): { headers?: Record<string, string>; body?: string | FormData } {
   if (body === undefined) return {};

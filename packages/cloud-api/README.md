@@ -61,6 +61,7 @@ A `200` from Meta means the message was **accepted**, not delivered. Delivery, r
 | `timeoutMs` | `30000` | per attempt |
 | `fetch` | global `fetch` | inject for proxies or instrumentation |
 | `baseUrl` | `https://graph.facebook.com` | point at the fake in tests |
+| `trustedHosts` | none; `DEFAULT_TRUSTED_HOSTS` always apply | extra hostname suffixes (`example.org` also matches `cdn.example.org`) that media downloads may send the token to, over https only (an `http` `baseUrl` host excepted); `DEFAULT_TRUSTED_HOSTS` lists Meta's media hosts and the `baseUrl` host is always trusted |
 
 ## Testing your code without Meta
 
