@@ -36,6 +36,12 @@ importers:
         specifier: ^4.6.5
         version: 4.6.5
 
+  packages/webhooks:
+    dependencies:
+      '@mynakit/cloud-api':
+        specifier: workspace:^
+        version: link:../cloud-api
+
 packages:
 
   '@biomejs/biome@2.5.15':
