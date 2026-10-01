@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { compileRoutes, matchRoute } from '../src/testing/fake-graph-api.js';
+import {
+  compileRoutes,
+  type FakeFailure,
+  matchRoute,
+  type QueuedFailure,
+  type RecordedRequest,
+  takeFailure,
+} from '../src/testing/fake-graph-api.js';
 import {
   createFakeState,
   FAKE_DEFAULTS,
@@ -259,5 +266,45 @@ describe('fake helpers', () => {
     const result = z.object({ text: z.object({ body: z.string() }) }).safeParse({ text: {} });
     expect(result.success).toBe(false);
     if (!result.success) expect(zodDetails(result.error)).toMatch(/^text\.body: /);
+  });
+});
+
+describe('takeFailure', () => {
+  const drop: FakeFailure = { kind: 'drop-connection' };
+  const gateway: FakeFailure = { kind: 'gateway-error', status: 502 };
+  const request = (to: string): RecordedRequest => ({
+    method: 'POST',
+    path: '/v25.0/1/messages',
+    query: {},
+    headers: {},
+    body: { to },
+  });
+  const to = (value: string) => (r: RecordedRequest) => (r.body as { to?: string }).to === value;
+
+  it('gives an untargeted failure to the next request and removes it', () => {
+    const queue: QueuedFailure[] = [{ failure: drop, when: undefined, remaining: 1 }];
+    expect(takeFailure(queue, request('1'))).toBe(drop);
+    expect(queue).toEqual([]);
+    expect(takeFailure(queue, request('1'))).toBeUndefined();
+  });
+
+  it('lets a request pass a failure aimed elsewhere and take the next one that applies', () => {
+    const queue: QueuedFailure[] = [
+      { failure: drop, when: to('2'), remaining: 1 },
+      { failure: gateway, when: undefined, remaining: 1 },
+    ];
+    expect(takeFailure(queue, request('1'))).toBe(gateway);
+    expect(takeFailure(queue, request('1'))).toBeUndefined();
+    expect(queue).toHaveLength(1);
+    expect(takeFailure(queue, request('2'))).toBe(drop);
+    expect(queue).toEqual([]);
+  });
+
+  it('uses a repeated failure once per matching request until it runs out', () => {
+    const queue: QueuedFailure[] = [{ failure: drop, when: to('2'), remaining: 2 }];
+    expect(takeFailure(queue, request('2'))).toBe(drop);
+    expect(queue[0]?.remaining).toBe(1);
+    expect(takeFailure(queue, request('2'))).toBe(drop);
+    expect(takeFailure(queue, request('2'))).toBeUndefined();
   });
 });

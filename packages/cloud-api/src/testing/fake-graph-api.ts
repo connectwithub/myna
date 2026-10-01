@@ -61,7 +61,7 @@ export interface FakeGraphApiOptions {
   port?: number;
 }
 
-/** A queued failure for the next request. */
+/** A failure queued with {@link FakeGraphApi.failNext}. */
 export type FakeFailure =
   /** Meta's error envelope with this code. */
   | {
@@ -131,8 +131,37 @@ export interface FakeGraphApi {
   readonly phoneNumber: Readonly<Record<string, unknown>>;
   /** The business profile as it is now, updates included, in Meta's field names. */
   readonly businessProfile: Readonly<Record<string, unknown>>;
-  /** Fail the next request (queued; one failure per request). */
-  failNext(failure: FakeFailure): void;
+  /**
+   * Queue a failure. Failures are used in the order they were queued, one per
+   * request. Without options, the next request gets it, whatever it is.
+   *
+   * With `when`, only a request the predicate accepts takes the failure; other
+   * requests pass it by and take the next failure that applies to them, or
+   * none. This aims a failure at one recipient among concurrent sends:
+   *
+   * ```ts
+   * graph.failNext(
+   *   { kind: 'meta-error', status: 400, code: 131026 },
+   *   { when: (request) => (request.body as { to?: string } | undefined)?.to === '15550001234' },
+   * );
+   * ```
+   *
+   * @param failure What to answer with.
+   * @param options Which requests the failure applies to, and how many of them it fails.
+   * @throws {RangeError} when `times` is not a positive integer.
+   */
+  failNext(
+    failure: FakeFailure,
+    options?: {
+      /**
+       * Apply the failure only to a request this returns true for. It sees the
+       * request as {@link FakeGraphApi.requests} records it. Default: any request.
+       */
+      when?: ((request: RecordedRequest) => boolean) | undefined;
+      /** Fail this many matching requests, one after another. Default 1. */
+      times?: number | undefined;
+    },
+  ): void;
   /**
    * Clear recorded requests, accepted sends, read receipts, uploaded media and
    * queued failures, and restore the seeded templates, phone number and
@@ -141,6 +170,14 @@ export interface FakeGraphApi {
   reset(): void;
   /** Stop the server and drop open connections. */
   close(): Promise<void>;
+}
+
+/** A failure waiting in the queue, with the requests it still applies to. */
+export interface QueuedFailure {
+  readonly failure: FakeFailure;
+  readonly when: ((request: RecordedRequest) => boolean) | undefined;
+  /** How many more matching requests it fails. */
+  remaining: number;
 }
 
 /** A route with its pattern split into segments. */
@@ -162,7 +199,7 @@ export async function startFakeGraphApi(options: FakeGraphApiOptions = {}): Prom
     throw new RangeError('templatePageSize must be a positive integer');
   }
   const requests: RecordedRequest[] = [];
-  const failures: FakeFailure[] = [];
+  const failures: QueuedFailure[] = [];
 
   const server = createServer((req, res) => {
     void handle(req, res).catch(() => {
@@ -191,15 +228,16 @@ export async function startFakeGraphApi(options: FakeGraphApiOptions = {}): Prom
     const method = req.method ?? 'GET';
     const rawBody = await readBody(req);
     const body = await parseBody(rawBody, req.headers['content-type']);
-    requests.push({
+    const recorded: RecordedRequest = {
       method,
       path: url.pathname,
       query: Object.fromEntries(url.searchParams),
       headers: req.headers,
       body,
-    });
+    };
+    requests.push(recorded);
 
-    const failure = failures.shift();
+    const failure = takeFailure(failures, recorded);
     if (failure) return fail(res, failure);
 
     if (req.headers.authorization !== `Bearer ${state.accessToken}`) {
@@ -242,8 +280,12 @@ export async function startFakeGraphApi(options: FakeGraphApiOptions = {}): Prom
     get businessProfile() {
       return state.businessProfile;
     },
-    failNext: (failure) => {
-      failures.push(failure);
+    failNext: (failure, options = {}) => {
+      const times = options.times ?? 1;
+      if (!Number.isInteger(times) || times < 1) {
+        throw new RangeError('times must be a positive integer');
+      }
+      failures.push({ failure, when: options.when, remaining: times });
     },
     reset: () => {
       requests.length = 0;
@@ -315,6 +357,22 @@ function matchSegments(
     params[name] = value;
   }
   return params;
+}
+
+/**
+ * The first queued failure that applies to a request, used up by one. Failures
+ * whose `when` rejects the request stay queued, in place.
+ */
+export function takeFailure(
+  queue: QueuedFailure[],
+  request: RecordedRequest,
+): FakeFailure | undefined {
+  const index = queue.findIndex((entry) => entry.when === undefined || entry.when(request));
+  const entry = queue[index];
+  if (entry === undefined) return undefined;
+  entry.remaining -= 1;
+  if (entry.remaining === 0) queue.splice(index, 1);
+  return entry.failure;
 }
 
 function fail(res: ServerResponse, failure: FakeFailure): void {

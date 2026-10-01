@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { CloudApiClient } from '../src/index.js';
+import { CloudApiClient, NetworkError, RecipientError } from '../src/index.js';
 import {
   type FakeGraphApi,
   type FakeStoredTemplate,
+  type RecordedRequest,
   startFakeGraphApi,
 } from '../src/testing/index.js';
 
@@ -241,5 +242,98 @@ describe('startFakeGraphApi options', () => {
 
   it.each([0, -1, 1.5])('refuses a templatePageSize of %s', async (size) => {
     await expect(startFakeGraphApi({ templatePageSize: size })).rejects.toThrow(RangeError);
+  });
+});
+
+describe('fake Graph API failures aimed at a request', () => {
+  let graph: FakeGraphApi;
+  let wa: CloudApiClient;
+  const recipients = Array.from({ length: 10 }, (_, i) => `1555000${String(i).padStart(4, '0')}`);
+  const target = recipients[6] ?? '';
+  const sentTo =
+    (to: string) =>
+    (request: RecordedRequest): boolean =>
+      (request.body as { to?: unknown } | undefined)?.to === to;
+
+  beforeAll(async () => {
+    graph = await startFakeGraphApi();
+    wa = new CloudApiClient({
+      accessToken: graph.accessToken,
+      phoneNumberId: graph.phoneNumberId,
+      baseUrl: graph.baseUrl,
+      retry: false,
+    });
+  });
+  afterAll(() => graph.close());
+  beforeEach(() => graph.reset());
+
+  const sendAll = () =>
+    Promise.allSettled(recipients.map((to) => wa.messages.sendText({ to, body: 'Hi' })));
+
+  it('fails only the request the predicate picks, among concurrent sends', async () => {
+    graph.failNext({ kind: 'meta-error', status: 400, code: 131026 }, { when: sentTo(target) });
+
+    const results = await sendAll();
+
+    const rejected = results.flatMap((r, i) =>
+      r.status === 'rejected' ? [{ index: i, reason: r.reason as unknown }] : [],
+    );
+    expect(rejected).toEqual([
+      { index: recipients.indexOf(target), reason: expect.any(RecipientError) },
+    ]);
+    expect(rejected[0]?.reason).toMatchObject({ code: 131026 });
+    const accepted = graph.accepted.map((m) => (m.payload as { to: string }).to);
+    expect(accepted.sort()).toEqual(recipients.filter((to) => to !== target).sort());
+  });
+
+  it('fails the next matching requests as many times as asked', async () => {
+    graph.failNext(
+      { kind: 'meta-error', status: 400, code: 131026 },
+      { when: sentTo(target), times: 2 },
+    );
+
+    await sendAll();
+    await sendAll();
+    await sendAll();
+
+    const toTarget = graph.requests.filter(sentTo(target));
+    expect(toTarget).toHaveLength(3);
+    const acceptedForTarget = graph.accepted.filter(
+      (m) => (m.payload as { to: string }).to === target,
+    );
+    expect(acceptedForTarget).toHaveLength(1);
+    expect(graph.accepted).toHaveLength(recipients.length * 3 - 2);
+  });
+
+  it('keeps an aimed failure queued until a matching request arrives', async () => {
+    graph.failNext({ kind: 'drop-connection' }, { when: sentTo(target) });
+    await wa.messages.sendText({ to: recipients[0] ?? '', body: 'Hi' });
+    await expect(wa.messages.sendText({ to: target, body: 'Hi' })).rejects.toBeInstanceOf(
+      NetworkError,
+    );
+    await wa.messages.sendText({ to: target, body: 'Hi' });
+    expect(graph.accepted).toHaveLength(2);
+  });
+
+  it('counts a repeated untargeted failure against any request', async () => {
+    graph.failNext({ kind: 'gateway-error', status: 502 }, { times: 2 });
+    const results = await Promise.allSettled([
+      wa.messages.sendText({ to: recipients[0] ?? '', body: 'Hi' }),
+      wa.messages.sendText({ to: recipients[1] ?? '', body: 'Hi' }),
+      wa.messages.sendText({ to: recipients[2] ?? '', body: 'Hi' }),
+    ]);
+    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(2);
+    expect(graph.accepted).toHaveLength(1);
+  });
+
+  it('drops queued aimed failures on reset', async () => {
+    graph.failNext({ kind: 'drop-connection' }, { when: sentTo(target), times: 3 });
+    graph.reset();
+    await wa.messages.sendText({ to: target, body: 'Hi' });
+    expect(graph.accepted).toHaveLength(1);
+  });
+
+  it.each([0, -1, 1.5])('refuses times of %s', (times) => {
+    expect(() => graph.failNext({ kind: 'drop-connection' }, { times })).toThrow(RangeError);
   });
 });
