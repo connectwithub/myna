@@ -1,0 +1,104 @@
+# Architecture
+
+Myna is a set of small TypeScript packages for building on the WhatsApp Cloud API, Meta's hosted WhatsApp Business Platform. Each package does one job, can be adopted alone, and depends only on the packages below it.
+
+## Package map
+
+```
+                 ┌──────────────────────┐
+                 │    @mynakit/mcp      │  MCP server: tools for agents and editors
+                 └─────────┬────────────┘
+                           │
+          ┌────────────────┼──────────────────┐
+          ▼                ▼                  ▼
+┌──────────────────┐ ┌──────────────────┐     │
+│ @mynakit/        │ │ @mynakit/        │     │
+│ campaigns        │ │ webhooks         │     │
+│ BullMQ sender    │ │ router+simulator │     │
+└────────┬─────────┘ └────────┬─────────┘     │
+         │                    │               │
+         └──────────┬─────────┴───────────────┘
+                    ▼
+        ┌──────────────────────────┐
+        │   @mynakit/cloud-api     │  typed client, Zod schemas, error model,
+        │   (+ /testing)           │  fake Graph API for tests
+        └──────────────────────────┘
+```
+
+| Package | Responsibility | Runtime deps |
+|---|---|---|
+| `@mynakit/cloud-api` | HTTP client for the Graph API endpoints WhatsApp uses; Zod schemas for every request, response and webhook payload; the error taxonomy. `/testing` ships an in-process fake Graph API. | `zod` |
+| `@mynakit/webhooks` | Verify handshake, signature check, normalise payloads into typed events, idempotent dispatch. Simulator: generate signed, realistic webhook payloads and post them to a local endpoint; replay recorded fixtures. | `cloud-api` |
+| `@mynakit/campaigns` | Send one template to a large audience safely: batching, per-number and per-tenant rate limits, idempotent sends, error-driven retries, pause/resume/cancel, progress events, pricing and wallet hooks. | `cloud-api`, `bullmq` |
+| `@mynakit/mcp` | Model Context Protocol server exposing the client and simulator (send, templates, media, replay) for a development number. | `cloud-api`, `webhooks` |
+
+No package depends on a web framework. Webhook handlers take a raw body and headers and return a status; thin adapters for Node `http`, Express, Fastify and Next.js wrap that.
+
+## Data flow
+
+**Outbound.** Application → `CloudApiClient` → validate with Zod → `GraphTransport` (auth header, version, timeout, retry) → `POST /{version}/{phone-number-id}/messages` → `SentMessage { id }`.
+
+The message id (`wamid…`) is the key that ties everything later together.
+
+**Inbound.** Meta → your HTTPS endpoint → `webhooks` router:
+
+1. verify `X-Hub-Signature-256` over the raw bytes with the app secret
+2. parse into a typed envelope; unknown fields pass through
+3. split into events: message, status, template status, account and quality updates, flow completion
+4. drop events already seen, keyed per event (not per body)
+5. dispatch to handlers
+6. answer 200
+
+Heavy work belongs on a queue behind the handler; the router answers fast so Meta does not redeliver.
+
+**Status lifecycle.** `sent → delivered → read`, with `failed` and `deleted` as terminal states. Webhooks arrive out of order and more than once, so status updates go through a forward-only reducer: a late `sent` never overwrites `read`.
+
+**Campaigns.** An audience is an async iterator with a `count()`. A run is claimed atomically and stamped with a `runAttempt` that only goes up. Recipients are enqueued in batches with deterministic job ids. Each send:
+
+1. takes a token from the per-number bucket
+2. calls the client
+3. classifies any error into retry, fail-recipient, halt-run or pause-for-limit
+
+Status webhooks feed progress counters through the same reducer.
+
+## Error model
+
+Every error is a `MynaError` with a `retryable` flag.
+
+| Class | When | Retryable |
+|---|---|---|
+| `AuthError` | token invalid or expired, missing permission (190, 10, 0, 3, 131005, HTTP 401/403) | no |
+| `RateLimitError` | throughput, pair, account or app limits (130429, 131056, 80007, 4) | yes, except long restrictions (131048, 133016) |
+| `TemplateError` | template missing, paused, disabled, or parameters do not fit (132xxx) | no |
+| `RecipientError` | this recipient cannot get this message now (131047 window, 131026 undeliverable, 131030 allow list, 131049 marketing limit, …) | no |
+| `TransientError` | Meta-side trouble (1, 2, 131000, 131016, 133004, HTTP 5xx) | yes |
+| `PermanentError` | invalid request or account problem (100, 33, 131008, 131042, …) | no |
+| `NetworkError` | no answer from the Graph API: connection failed, timed out, or an intermediary returned a non-Meta response | only when the request was idempotent |
+| `ValidationError` | input failed Zod validation; nothing was sent | no |
+| `UnexpectedResponseError` | 2xx but the body lacks a field Myna needs | no |
+
+The first six extend `MetaApiError`. Each carries Meta's `code`, `subcode`, `details` (`error_data.details`, often the only field that names the bad parameter) and `fbtraceId`.
+
+`classifyMetaError()` is exported because `failed` status webhooks carry the same codes. One table serves the client, the webhook normaliser and the campaign sender. See [ADR 0003](adr/0003-error-taxonomy.md).
+
+**Sends are never retried blindly.** Meta has no idempotency key for messages. A send is retried only when Meta answered with its own error object, which means it rejected the request. A dropped connection or a gateway error page is surfaced with `deliveryUnknown: true`.
+
+## Where the simulator sits
+
+Two test doubles cover the two directions of traffic:
+
+- **Fake Graph API** (`@mynakit/cloud-api/testing`). Accepts sends over real HTTP and answers with Meta's envelopes and error shapes. It can inject failures (Meta error codes, gateway errors, dropped connections) and enforce a test-number allow list.
+- **Webhook simulator** (`@mynakit/webhooks`, from M2). Generates signed payloads for every message type, status transitions, template status changes and flow completions. It posts them to your endpoint, as a library or from the CLI, and replays recorded fixtures.
+
+Wired together, a send to the fake produces a `wamid`, and the simulator then emits `sent`, `delivered` and `read` (or `failed` with a chosen code) for that id. The webhooks and campaigns test suites run on this loop, so no Meta account is needed for CI.
+
+## Testing strategy
+
+- **Unit tests** for every public function. Untested public API is a bug.
+- **End-to-end tests** over real HTTP against the fake Graph API.
+- **Contract tests** against responses recorded from a real test number, scrubbed of ids and tokens, checked into `fixtures/`. They pin Myna's schemas to what Meta actually sends.
+- **Live tests** (`*.live.test.ts`) run only with `pnpm test:live` and credentials in the environment. They are never part of CI.
+
+## Versioning the Graph API
+
+The client pins a default Graph API version (`DEFAULT_GRAPH_API_VERSION`) and accepts an override. Moving the default is a deliberate change with a changeset, done after the contract fixtures pass on the new version.
