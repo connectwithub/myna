@@ -4,7 +4,11 @@
   "entryPoints": ["packages/*"],
   "out": "docs/api",
   "name": "Myna",
-  "packagesRequiringDocumentation": ["@mynakit/cloud-api", "@mynakit/webhooks"],
+  "packagesRequiringDocumentation": [
+    "@mynakit/cloud-api",
+    "@mynakit/webhooks",
+    "@mynakit/campaigns"
+  ],
   "validation": {
     "notExported": true,
     "invalidLink": true,

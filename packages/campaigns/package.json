@@ -1,0 +1,48 @@
+{
+  "name": "@mynakit/campaigns",
+  "version": "0.0.0",
+  "description": "Send one WhatsApp template to a large audience from any number of instances: per-recipient jobs on BullMQ, shared rate limits, error-driven retries, pause, resume and cancel, and progress from status webhooks",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mynakit/cloud-api": "workspace:^",
+    "bullmq": "^6.3.11",
+    "zod": "^4.6.5"
+  },
+  "peerDependencies": {
+    "ioredis": "^5.0.0"
+  },
+  "devDependencies": {
+    "ioredis": "^5.11.1"
+  },
+  "keywords": [
+    "whatsapp",
+    "whatsapp-cloud-api",
+    "meta",
+    "campaigns",
+    "bullmq",
+    "typescript"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/connectwithub/myna.git",
+    "directory": "packages/campaigns"
+  }
+}
