@@ -273,7 +273,7 @@ The fake keeps what it was sent: `graph.requests` logs every call with its path,
 
 ## Not yet
 
-- Webhooks: payload types, signature checks and a webhook simulator, planned as `@mynakit/webhooks`.
+- A webhook router. The webhook payload schemas and types are already in this package (`WebhookPayloadSchema`, `InboundMessage`, `MessageStatus`, `nextStatus`, …); signature checks, typed events, deduplicated dispatch and the webhook simulator live in `@mynakit/webhooks`.
 - The Flows API beyond sending a flow: creating, publishing and data-exchange endpoints.
 - Catalog and commerce messages (product, product list, catalog, order details).
 - The Calls API.

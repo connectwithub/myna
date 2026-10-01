@@ -1,7 +1,7 @@
 /**
  * Typed client for the WhatsApp Cloud API: messages, media, templates, the
  * phone number and its business profile, with Zod schemas in Meta's wire format
- * and a typed error for every Meta error category.
+ * (webhook payloads included) and a typed error for every Meta error category.
  *
  * The fake Graph API for tests is in `@mynakit/cloud-api/testing`.
  *
@@ -126,6 +126,53 @@ export {
   MessageTemplateSchema,
   TemplateListPageSchema,
 } from './schemas/templates.js';
+export {
+  type AccountUpdate,
+  AccountUpdateSchema,
+  type Conversation,
+  ConversationSchema,
+  DELIVERY_STATUS_RANK,
+  DELIVERY_STATUSES,
+  type DeliveryStatus,
+  INBOUND_MESSAGE_TYPES,
+  type InboundContact,
+  InboundContactSchema,
+  type InboundMessage,
+  InboundMessageSchema,
+  type InboundMessageType,
+  isTerminalStatus,
+  type MessageStatus,
+  MessageStatusSchema,
+  type MessagesChangeValue,
+  MessagesChangeValueSchema,
+  nextStatus,
+  type PhoneNumberNameUpdate,
+  PhoneNumberNameUpdateSchema,
+  type PhoneNumberQualityUpdate,
+  PhoneNumberQualityUpdateSchema,
+  type Pricing,
+  PricingSchema,
+  type Referral,
+  ReferralSchema,
+  type TemplateCategoryUpdate,
+  TemplateCategoryUpdateSchema,
+  type TemplateQualityUpdate,
+  TemplateQualityUpdateSchema,
+  type TemplateStatusUpdate,
+  TemplateStatusUpdateSchema,
+  type UserPreferencesUpdate,
+  UserPreferencesUpdateSchema,
+  WEBHOOK_FIELDS,
+  type WebhookChange,
+  WebhookChangeSchema,
+  type WebhookError,
+  WebhookErrorSchema,
+  type WebhookField,
+  type WebhookMetadata,
+  WebhookMetadataSchema,
+  type WebhookPayload,
+  WebhookPayloadSchema,
+} from './schemas/webhooks.js';
 export { DEFAULT_RETRY_POLICY, type RetryPolicy } from './transport/retry.js';
 export {
   DEFAULT_GRAPH_API_VERSION,
