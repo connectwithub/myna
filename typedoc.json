@@ -7,7 +7,8 @@
   "packagesRequiringDocumentation": [
     "@mynakit/cloud-api",
     "@mynakit/webhooks",
-    "@mynakit/campaigns"
+    "@mynakit/campaigns",
+    "@mynakit/mcp"
   ],
   "validation": {
     "notExported": true,

@@ -1,0 +1,20 @@
+{
+  "name": "@mynakit/example-webhook-echo",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A webhook endpoint that marks each inbound text read and echoes it back, runnable against the fake Graph API",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/start.ts",
+    "serve": "node src/serve.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mynakit/cloud-api": "workspace:^",
+    "@mynakit/webhooks": "workspace:^"
+  }
+}

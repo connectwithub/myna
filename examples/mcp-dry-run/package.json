@@ -1,0 +1,19 @@
+{
+  "name": "@mynakit/example-mcp-dry-run",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Starts the Myna MCP server in dry-run mode over stdio and calls a few of its tools",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/start.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "^2.2.0",
+    "@mynakit/mcp": "workspace:^"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@mynakit/cloud-api": ["../cloud-api/src/index.ts"],
+      "@mynakit/cloud-api/testing": ["../cloud-api/src/testing/index.ts"],
+      "@mynakit/webhooks": ["../webhooks/src/index.ts"],
+      "@mynakit/webhooks/simulator": ["../webhooks/src/simulator/index.ts"]
+    }
+  },
+  "include": ["src", "test"]
+}
