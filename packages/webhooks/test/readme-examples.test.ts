@@ -399,6 +399,17 @@ const SCENARIOS: Readonly<Record<string, (run: Run) => Promise<void>>> = {
     expect(run.output).toContain(`saved image/png ${PNG.byteLength}`);
   },
 
+  usernames: async (run) => {
+    expect(run.output).toEqual(['US.4821093716550274 says Hi']);
+
+    const result = await run.sim.deliver(
+      first(run.routers),
+      run.sim.build('message.text', { body: 'Hello' }),
+    );
+    expect(result.status).toBe(200);
+    expect(run.output).toContain(`${USER} says Hello`);
+  },
+
   deduplication: async (run) => {
     const router = first(run.routers);
     const payload = run.sim.build('message.text', { body: 'Hello' });
@@ -423,7 +434,10 @@ const SCENARIOS: Readonly<Record<string, (run: Run) => Promise<void>>> = {
     expect(result.status).toBe(200);
     expect(Date.now() - started).toBeLessThan(2_000); // the handler would sleep for five seconds
     await vi.waitFor(() => expect(lines(run, 'timeout message.text')).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(lines(run, 'finished')).toHaveLength(0);
+    // The sleep rejects when the signal aborts; the call was already reported as a timeout.
+    expect(lines(run, 'handler')).toHaveLength(0);
   },
 
   queue: async (run) => {

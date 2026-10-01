@@ -129,9 +129,9 @@ export function accountUpdateEvent(
 }
 
 /**
- * The event for a `phone_number_quality_update` change. The limits
- * (`current_limit`, `old_limit`, `max_daily_conversations_per_business`) are on
- * `update`, because Meta is replacing the first two with the third.
+ * The event for a `phone_number_quality_update` change. The limits are on
+ * `update` as Meta sent them: `max_daily_conversations_per_business`, which
+ * replaced `current_limit` in February 2026, and `old_limit`.
  */
 export function phoneNumberQualityEvent(
   update: PhoneNumberQualityUpdate,
@@ -171,20 +171,29 @@ export function phoneNumberNameEvent(
 }
 
 /**
- * The event for one item of a `user_preferences` change: who, what the
- * preference is about, and `stop` or `resume`. `occurredAt` is the item's own
- * timestamp, or `entry.time` when it has none. Meta's `detail` is on `update`.
+ * The event for one item of a `user_preferences` change: who (`waId`, and the
+ * business-scoped `userId`; Meta leaves the `wa_id` out when it cannot share the
+ * user's phone number), what the preference is about, and `stop` or `resume`.
+ * `occurredAt` is the item's own timestamp, or `entry.time` when it has none.
+ * Meta's `detail` is on `update`.
  */
 export function userPreferenceEvent(
   update: UserPreferencesUpdate['user_preferences'][number],
   change: ChangeContext,
 ): UserPreferenceEvent {
-  const key = userPreferenceKey(update.wa_id, update.category, update.value, update.timestamp);
+  const key = userPreferenceKey(
+    update.wa_id,
+    update.category,
+    update.value,
+    update.timestamp,
+    update.user_id,
+  );
   const occurredAt = fromUnixSeconds(update.timestamp) ?? fromUnixSeconds(change.time);
   const base = eventBase(change, 'user.preference', key, occurredAt);
   return {
     ...base,
     waId: update.wa_id,
+    userId: update.user_id,
     category: update.category,
     preference: update.value,
     update,

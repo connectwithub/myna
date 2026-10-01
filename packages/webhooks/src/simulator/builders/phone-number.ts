@@ -15,7 +15,7 @@ export const phoneNumberBuilders: Builders<PhoneNumberName> = {
     const update: PhoneNumberQualityUpdate = {
       display_phone_number: context.displayPhoneNumber,
       event: input.event ?? 'THROUGHPUT_UPGRADE',
-      max_daily_conversations_per_business: input.currentLimit ?? 'TIER_UNLIMITED',
+      max_daily_conversations_per_business: input.dailyConversationLimit ?? 'TIER_UNLIMITED',
     };
     return envelope(
       context,

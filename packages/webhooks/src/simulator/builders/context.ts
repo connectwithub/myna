@@ -110,6 +110,15 @@ export function messagesValue(
   };
 }
 
+/**
+ * A sample business-scoped user id for a user's phone number: `US.` and 20
+ * digits derived from the number, so one user has the same id in every payload.
+ */
+export function sampleUserId(phone: string): string {
+  const hex = createHash('sha256').update(`user:${phone}`).digest('hex').slice(0, 16);
+  return `US.${BigInt(`0x${hex}`).toString().padStart(20, '0')}`;
+}
+
 /** A stable, opaque base64url string derived from `seed`, `length` characters long. */
 export function opaque(seed: string, length: number): string {
   return createHash('sha256').update(seed).digest('base64url').slice(0, length);

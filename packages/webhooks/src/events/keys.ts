@@ -76,12 +76,18 @@ export function phoneNumberNameKey(
   return `phone_number.name:${wabaId}:${part(displayPhoneNumber)}:${decision}:${part(time)}`;
 }
 
-/** `user.preference:{wa_id}:{category}:{value}:{timestamp}`, with the item's own timestamp. */
+/**
+ * `user.preference:{wa_id}:{category}:{value}:{timestamp}`, with the item's own
+ * timestamp. When Meta leaves the `wa_id` out (a user with a username whose phone
+ * number it cannot share), the business-scoped `user_id` takes its place; the two
+ * cannot collide, since a user id starts with a country code and a period.
+ */
 export function userPreferenceKey(
-  waId: string,
+  waId: string | undefined,
   category: string,
   value: string,
   timestamp: string | number | undefined,
+  userId?: string | undefined,
 ): string {
-  return `user.preference:${waId}:${category}:${value}:${part(timestamp)}`;
+  return `user.preference:${part(waId ?? userId)}:${category}:${value}:${part(timestamp)}`;
 }

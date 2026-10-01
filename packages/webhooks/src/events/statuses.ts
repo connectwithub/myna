@@ -26,6 +26,7 @@ function shared<N extends `status.${StatusEventKind}`>(
     ),
     messageId: update.id,
     recipientId: update.recipient_id,
+    recipientUserId: update.recipient_user_id,
     callbackData: update.biz_opaque_callback_data,
     pricing: update.pricing,
     conversation: update.conversation,
@@ -36,6 +37,10 @@ function shared<N extends `status.${StatusEventKind}`>(
 /**
  * The event for one status update: its name, key and base fields, the status as
  * Meta sent it, and the fields every status event has.
+ *
+ * `recipientId` is the recipient's phone number and `recipientUserId` their
+ * business-scoped user id; Meta leaves the number out when the message went to a
+ * user id and it cannot share the number.
  *
  * `occurredAt` is the update's own `timestamp`. `callbackData`, `pricing` and
  * `conversation` are Meta's values when the update carries them and `undefined`

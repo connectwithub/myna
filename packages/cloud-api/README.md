@@ -269,11 +269,34 @@ await graph.close();
 | `businessProfile` | `about` and `vertical` | fields merged over the business profile, in Meta's names; read-only ones such as `profile_picture_url` too |
 | `port` | any free port | |
 
-The fake keeps what it was sent: `graph.requests` logs every call with its path, query and body (multipart uploads as `FormData`), `graph.accepted` the sends, `graph.readReceipts` the mark-as-read requests, `graph.media` the uploads, `graph.templates` the templates, and `graph.phoneNumber` and `graph.businessProfile` the current records. `graph.failNext()` queues a failure for the next request: a Meta error (`{ kind: 'meta-error', status, code }`, optionally with `subcode`, `details` and `retryAfterSeconds`), a gateway error page (`{ kind: 'gateway-error', status }`) or a dropped connection (`{ kind: 'drop-connection' }`). `graph.reset()` clears everything and restores the seeds between tests, and `graph.close()` stops the server.
+The fake keeps what it was sent: `graph.requests` logs every call with its path, query and body (multipart uploads as `FormData`), `graph.accepted` the sends, `graph.readReceipts` the mark-as-read requests, `graph.media` the uploads, `graph.templates` the templates, and `graph.phoneNumber` and `graph.businessProfile` the current records. `graph.failNext()` queues a failure for the next request: a Meta error (`{ kind: 'meta-error', status, code }`, optionally with `subcode`, `details` and `retryAfterSeconds`), a gateway error page (`{ kind: 'gateway-error', status }`) or a dropped connection (`{ kind: 'drop-connection' }`). Its second argument aims the failure: `when` receives each recorded request and decides whether the failure applies to it (other requests pass it by, so one recipient can fail among concurrent sends), and `times` fails that many matching requests. `graph.reset()` clears everything and restores the seeds between tests, and `graph.close()` stops the server.
+
+## Webhook payload types
+
+The bodies Meta POSTs to your webhook are typed here too, in Meta's wire format: `WebhookPayloadSchema` for a whole body, and a schema for each part (`InboundMessageSchema`, `MessageStatusSchema`, `InboundContactSchema`, the template, account, phone number and marketing preference updates), each keeping the fields Meta adds later. A user who has adopted a username can arrive without a phone number, so `from`, `wa_id` and `recipient_id` are optional, with the business-scoped `from_user_id`, `user_id` and `recipient_user_id` next to them. Statuses arrive out of order and more than once; `nextStatus` folds them so a status only moves forward, and `isTerminalStatus` is true for `failed` and `deleted`, which nothing moves a message out of. The webhook router (signature checks over the raw bytes, typed events, deduplicated dispatch) and the webhook simulator live in `@mynakit/webhooks`, which builds on these types.
+
+<!-- example: webhook-types -->
+```ts
+import { type DeliveryStatus, MessageStatusSchema, nextStatus } from '@mynakit/cloud-api';
+
+// The statuses of one message as they might arrive: out of order, one of them twice.
+const arrivals: unknown[] = [
+  { id: 'wamid.HBgL', status: 'read', timestamp: '1790000060', recipient_id: '15551234567' },
+  { id: 'wamid.HBgL', status: 'sent', timestamp: '1790000000', recipient_id: '15551234567' },
+  { id: 'wamid.HBgL', status: 'read', timestamp: '1790000060', recipient_id: '15551234567' },
+];
+
+let current: DeliveryStatus | undefined;
+for (const arrival of arrivals) {
+  const status = MessageStatusSchema.parse(arrival); // throws a ZodError naming a broken field
+  current = nextStatus(current, status.status);
+}
+console.log(current); // read: the late sent does not move it back
+```
 
 ## Not yet
 
-- A webhook router. The webhook payload schemas and types are already in this package (`WebhookPayloadSchema`, `InboundMessage`, `MessageStatus`, `nextStatus`, …); signature checks, typed events, deduplicated dispatch and the webhook simulator live in `@mynakit/webhooks`.
+- Sending to a business-scoped user id. Sends take a phone number or WhatsApp id.
 - The Flows API beyond sending a flow: creating, publishing and data-exchange endpoints.
 - Catalog and commerce messages (product, product list, catalog, order details).
 - The Calls API.

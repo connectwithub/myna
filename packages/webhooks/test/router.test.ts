@@ -618,7 +618,7 @@ describe('WebhookRouter.handle: always 200 after a valid signature', () => {
 });
 
 describe('WebhookRouter.handle: the default onError', () => {
-  it('logs one line with the phase, the event name, the key and the message, never the content', async () => {
+  it('logs one line with the phase, the event name and the message, never the key or the content', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const router = new WebhookRouter({ appSecret: SECRET, verifyToken: TOKEN });
     router.on('message.text', () => {
@@ -630,10 +630,32 @@ describe('WebhookRouter.handle: the default onError', () => {
     expect(log).toHaveBeenCalledTimes(1);
     const line = String(log.mock.calls[0]?.[0]);
     expect(log.mock.calls[0]).toHaveLength(1);
-    expect(line).toBe(
-      '@mynakit/webhooks: handler message.text message:wamid.log: could not store it',
-    );
+    expect(line).toBe('@mynakit/webhooks: handler message.text: could not store it');
+    expect(line).not.toContain('wamid.log');
     expect(line).not.toContain('private words');
+  });
+
+  it('never logs the phone number a preference key holds', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const router = new WebhookRouter({ appSecret: SECRET, verifyToken: TOKEN });
+    router.on('user.preference', () => {
+      throw new Error('could not record the opt-out');
+    });
+    const preference = {
+      field: 'user_preferences',
+      value: {
+        messaging_product: 'whatsapp',
+        user_preferences: [
+          { wa_id: '15550007777', category: 'marketing_messages', value: 'stop', timestamp: 1 },
+        ],
+      },
+    };
+    await router.handle(
+      post({ object: 'whatsapp_business_account', entry: [{ id: '1', changes: [preference] }] }),
+    );
+    expect(log.mock.calls.map((call) => call[0])).toEqual([
+      '@mynakit/webhooks: handler user.preference: could not record the opt-out',
+    ]);
   });
 
   it('logs a problem without an event, and a thrown value that is not an Error', async () => {

@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   computeSignature,
@@ -190,7 +191,7 @@ describe("dispatch: 'await'", () => {
     });
   });
 
-  it('reports a cut-off handler that later fails for another reason, but not one that gives up on the abort', async () => {
+  it('reports a cut-off handler once, as a timeout, whatever it later rejects with', async () => {
     const { router, errors } = setup({ dispatchBudgetMs: 50 });
     const failure = new Error('failed after the budget');
     router.on(
@@ -207,8 +208,29 @@ describe("dispatch: 'await'", () => {
     await vi.advanceTimersByTimeAsync(50);
     void router.handle(post(envelope([messages({ messages: [text('wamid.2')] })])));
     await vi.advanceTimersByTimeAsync(70);
-    expect(errors.map(({ context }) => context.phase)).toEqual(['timeout', 'timeout', 'handler']);
-    expect(errors[2]?.error).toBe(failure);
+    expect(errors.map(({ context }) => context.phase)).toEqual(['timeout', 'timeout']);
+    expect(errors.map(({ error }) => error)).not.toContain(failure);
+  });
+
+  it('reports a handler that passed its signal to a timer once, as a timeout', async () => {
+    const { router, errors } = setup({ dispatchBudgetMs: 50 });
+    let settled: unknown;
+    router.on('message.text', async (_event, { signal }) => {
+      try {
+        await sleep(10_000, undefined, { signal });
+      } catch (error) {
+        settled = error;
+        throw error;
+      }
+    });
+    const response = router.handle(post(envelope([messages({ messages: [text('wamid.1')] })])));
+    await vi.advanceTimersByTimeAsync(50);
+    expect((await response).status).toBe(200);
+    await vi.waitFor(() => expect(settled).toBeDefined());
+    await vi.advanceTimersByTimeAsync(10);
+    expect(settled).toMatchObject({ name: 'AbortError' });
+    expect(errors.map(({ context }) => context.phase)).toEqual(['timeout']);
+    expect(errors[0]?.context.event).toMatchObject({ key: 'message:wamid.1' });
   });
 
   it('claims every key before it answers, even with no handler registered', async () => {

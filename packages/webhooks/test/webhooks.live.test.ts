@@ -130,7 +130,8 @@ function createRecorder(options: RecorderOptions): Recorder {
   function replyToFirstText(body: unknown): void {
     if (replied || options.reply === undefined) return;
     const text = toWebhookEvents(body).events.find((event) => event.name === 'message.text');
-    if (text?.name !== 'message.text') return;
+    // A sender whose phone number Meta leaves out cannot be answered by number.
+    if (text?.name !== 'message.text' || text.from === undefined) return;
     replied = true;
     const answer = options.reply(text.from).catch(() => {
       refused.push('the reply could not be sent');

@@ -478,7 +478,7 @@ describe('build inputs', () => {
     ['account.update', { event: 'ACCOUNT_DELETED' }, { event: 'ACCOUNT_DELETED' }],
     [
       'phone_number.quality',
-      { event: 'ONBOARDING', currentLimit: 'TIER_250' },
+      { event: 'ONBOARDING', dailyConversationLimit: 'TIER_250' },
       { event: 'ONBOARDING', max_daily_conversations_per_business: 'TIER_250' },
     ],
     [
@@ -546,6 +546,89 @@ describe('build inputs', () => {
     const payload = simulator().build('message.order', { order });
     order.product_items[0] = { quantity: 9 };
     expect(itemOf(payload).order).toEqual({ catalog_id: 'c', product_items: [{ quantity: 1 }] });
+  });
+});
+
+describe('the username form', () => {
+  /** A sample business-scoped user id: a country code, a period and 20 digits. */
+  const SAMPLE_USER_ID = /^US\.\d{20}$/;
+
+  it.each(MESSAGE_NAMES)(
+    'builds %s without the phone number for from: null, naming the sender by user id',
+    (name) => {
+      const payload = simulator().build(name, { from: null });
+      const message = itemOf(payload);
+      expect(message).not.toHaveProperty('from');
+      expect(message.from_user_id).toMatch(SAMPLE_USER_ID);
+      if (name !== 'message.system') {
+        expect(changeValue(payload).contacts).toEqual([
+          { profile: { name: 'Test User' }, user_id: message.from_user_id },
+        ]);
+      }
+      expect(WebhookPayloadSchema.parse(payload)).toEqual(payload);
+      const { events, issues } = toWebhookEvents(payload);
+      expect(issues).toEqual([]);
+      expect(events).toHaveLength(1);
+      expect(events[0]?.name).toBe(name);
+      expect(events[0]).toHaveProperty('from', undefined);
+      expect(events[0]).toHaveProperty('fromUserId', message.from_user_id);
+    },
+  );
+
+  it('sends a given user id, next to the phone number or in its place', () => {
+    const both = simulator().build('message.text', { fromUserId: 'US.77' });
+    expect(itemOf(both)).toMatchObject({ from: '15550001111', from_user_id: 'US.77' });
+    expect(changeValue(both).contacts).toEqual([
+      { profile: { name: 'Test User' }, wa_id: '15550001111', user_id: 'US.77' },
+    ]);
+    const hidden = simulator().build('message.text', { from: null, fromUserId: 'US.77' });
+    expect(itemOf(hidden)).not.toHaveProperty('from');
+    expect(itemOf(hidden).from_user_id).toBe('US.77');
+  });
+
+  it.each(STATUS_NAMES)(
+    'builds %s without the phone number for recipientId: null, naming the recipient by user id',
+    (name) => {
+      const payload = simulator().build(name, { messageId: 'wamid.out', recipientId: null });
+      const status = itemOf(payload);
+      expect(status).not.toHaveProperty('recipient_id');
+      expect(status.recipient_user_id).toMatch(SAMPLE_USER_ID);
+      expect(WebhookPayloadSchema.parse(payload)).toEqual(payload);
+      const [event] = toWebhookEvents(payload).events;
+      expect(event?.key).toBe(`status:wamid.out:${status.status}`);
+      expect(event).toHaveProperty('recipientId', undefined);
+      expect(event).toHaveProperty('recipientUserId', status.recipient_user_id);
+    },
+  );
+
+  it('builds a preference change without the phone number for waId: null, keyed by user id', () => {
+    const payload = simulator().build('user.preference', { waId: null, timestamp: 1_790_000_000 });
+    const item = itemOf(payload);
+    expect(item).not.toHaveProperty('wa_id');
+    expect(item.user_id).toMatch(SAMPLE_USER_ID);
+    expect(changeValue(payload).contacts).toEqual([{ user_id: item.user_id }]);
+    expect(WebhookPayloadSchema.parse(payload)).toEqual(payload);
+    const [event] = toWebhookEvents(payload).events;
+    expect(event).toMatchObject({
+      name: 'user.preference',
+      key: `user.preference:${String(item.user_id)}:marketing_messages:stop:1790000000`,
+      userId: item.user_id,
+    });
+    expect(event).toHaveProperty('waId', undefined);
+    const given = simulator().build('user.preference', { waId: null, userId: 'US.77' });
+    expect(itemOf(given).user_id).toBe('US.77');
+  });
+
+  it('derives one sample user id per user, the same in messages, statuses and preferences', () => {
+    const sim = simulator();
+    const ids = [
+      itemOf(sim.build('message.text', { from: null })).from_user_id,
+      itemOf(sim.build('status.read', { recipientId: null })).recipient_user_id,
+      itemOf(sim.build('user.preference', { waId: null })).user_id,
+    ];
+    expect(new Set(ids).size).toBe(1);
+    const other = itemOf(simulator({ user: '15550002222' }).build('message.text', { from: null }));
+    expect(other.from_user_id).not.toBe(ids[0]);
   });
 });
 

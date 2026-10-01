@@ -143,11 +143,17 @@ export type MessageEvent<K extends MessageEventKind = MessageEventKind> = K exte
       readonly name: `message.${K}`;
       /** The message id (`wamid.…`), also the dedupe key's subject. */
       readonly messageId: string;
-      /** The sender's phone number, digits only. */
-      readonly from: string;
+      /**
+       * The sender's phone number, digits only. `undefined` when the sender has
+       * adopted a username and Meta leaves the number out; `fromUserId` is set then.
+       */
+      readonly from: string | undefined;
+      /** The sender's business-scoped user id (`from_user_id`), when Meta sends one. */
+      readonly fromUserId: string | undefined;
       /**
        * The sender's entry in `value.contacts`: the one whose `wa_id` equals
-       * `from`, else the only one, else `undefined`.
+       * `from` or whose `user_id` equals `fromUserId`, else the only one, else
+       * `undefined`.
        */
       readonly contact: InboundContact | undefined;
       /** Id of the message this one replies to (`context.id`). */
@@ -319,8 +325,14 @@ export type StatusEvent<S extends StatusEventKind = StatusEventKind> = S extends
       readonly name: `status.${S}`;
       /** Id of the outbound message (`wamid.…`). */
       readonly messageId: string;
-      /** The recipient's phone number (or group id), digits only. */
-      readonly recipientId: string;
+      /**
+       * The recipient's phone number (or group id), digits only. `undefined` when
+       * the message went to a business-scoped user id and Meta leaves the number
+       * out; `recipientUserId` is set then.
+       */
+      readonly recipientId: string | undefined;
+      /** The recipient's business-scoped user id (`recipient_user_id`), when Meta sends one. */
+      readonly recipientUserId: string | undefined;
       /** The status as Meta sent it. */
       readonly status: S extends 'unknown' ? string : S;
       /** The `biz_opaque_callback_data` the message was sent with. */
@@ -438,8 +450,13 @@ export interface PhoneNumberNameEvent extends EventBase {
 export interface UserPreferenceEvent extends EventBase {
   /** `user.preference`. */
   readonly name: 'user.preference';
-  /** The user's WhatsApp id. */
-  readonly waId: string;
+  /**
+   * The user's WhatsApp id. `undefined` when Meta leaves the phone number out;
+   * `userId` is set then.
+   */
+  readonly waId: string | undefined;
+  /** The user's business-scoped user id (`user_id`), when Meta sends one. */
+  readonly userId: string | undefined;
   /** What the preference is about: `marketing_messages`. */
   readonly category: string;
   /** `stop` or `resume`. */

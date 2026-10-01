@@ -1,14 +1,16 @@
 import type { UserPreferencesUpdate } from '@mynakit/cloud-api';
-import { type Builders, envelope, numericTime, optional } from './context.js';
+import { type Builders, envelope, numericTime, optional, sampleUserId } from './context.js';
 
 /**
  * `user.preference`: a user stopped (default) or resumed marketing messages.
  * Meta sends the change's time as a number of Unix seconds and names the user
- * in `contacts` by `wa_id` only.
+ * in `contacts` without a profile. With `waId: null` the user is named by the
+ * business-scoped `user_id` alone, as Meta does when it cannot share the number.
  */
 export const userBuilders: Builders<'user.preference'> = {
   'user.preference': (context, input) => {
-    const waId = input.waId ?? context.user;
+    const waId = input.waId === null ? undefined : (input.waId ?? context.user);
+    const userId = input.userId ?? (input.waId === null ? sampleUserId(context.user) : undefined);
     const category = input.category ?? 'marketing_messages';
     const preference = input.preference ?? 'stop';
     const described =
@@ -19,10 +21,11 @@ export const userBuilders: Builders<'user.preference'> = {
         display_phone_number: context.displayPhoneNumber,
         phone_number_id: context.phoneNumberId,
       },
-      contacts: [{ wa_id: waId }],
+      contacts: [{ ...optional('wa_id', waId), ...optional('user_id', userId) }],
       user_preferences: [
         {
-          wa_id: waId,
+          ...optional('wa_id', waId),
+          ...optional('user_id', userId),
           ...optional(
             'detail',
             described ? `User requested to ${preference} marketing messages` : undefined,

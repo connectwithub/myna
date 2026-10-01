@@ -44,8 +44,18 @@ type TimeInput = Date | number | string;
 interface MessageInput {
   /** The message id. Default: the next `wamid.` id of this simulator. */
   id?: string | undefined;
-  /** The sender, digits only. Default: the simulator's `user`. */
-  from?: string | undefined;
+  /**
+   * The sender, digits only, or `null` for the username form: a sender whose
+   * phone number Meta leaves out, so the message carries `from_user_id` and the
+   * contact `user_id` instead of the number. Default: the simulator's `user`.
+   */
+  from?: string | null | undefined;
+  /**
+   * The sender's business-scoped user id, sent as `from_user_id` and as the
+   * contact's `user_id`. Default: none, or a sample id derived from the
+   * simulator's `user` when `from` is `null`.
+   */
+  fromUserId?: string | undefined;
   /** The sender's profile name. Default: the simulator's `profileName`. */
   profileName?: string | undefined;
   /** When the message was sent. Default: `now()`. */
@@ -95,8 +105,18 @@ interface ErrorInput {
 interface StatusInput {
   /** Id of the outbound message. Default: the next `wamid.` id of this simulator. */
   messageId?: string | undefined;
-  /** The recipient, digits only. Default: the simulator's `user`. */
-  recipientId?: string | undefined;
+  /**
+   * The recipient, digits only, or `null` for the username form: a recipient
+   * whose phone number Meta leaves out, so the status carries
+   * `recipient_user_id` instead. Default: the simulator's `user`.
+   */
+  recipientId?: string | null | undefined;
+  /**
+   * The recipient's business-scoped user id, sent as `recipient_user_id`.
+   * Default: none, or a sample id derived from the simulator's `user` when
+   * `recipientId` is `null`.
+   */
+  recipientUserId?: string | undefined;
   /** `biz_opaque_callback_data`. Absent by default. */
   callbackData?: string | undefined;
   /** Pricing to report, or `null` for none. Default: service pricing on `sent` and `delivered`. */
@@ -310,8 +330,11 @@ export interface BuildInput {
   'phone_number.quality': FieldInput & {
     /** What happened. */
     event?: string | undefined;
-    /** The messaging limit tier. */
-    currentLimit?: string | undefined;
+    /**
+     * The daily messaging limit, sent as `max_daily_conversations_per_business`
+     * (which replaced `current_limit`), e.g. `TIER_10K`. Default `TIER_UNLIMITED`.
+     */
+    dailyConversationLimit?: string | undefined;
   };
   /** A display name decision. */
   'phone_number.name': FieldInput & {
@@ -331,8 +354,18 @@ export interface BuildInput {
   };
   /** A marketing preference change. */
   'user.preference': {
-    /** The user, digits only. Default: the simulator's `user`. */
-    waId?: string | undefined;
+    /**
+     * The user, digits only, or `null` for the username form: a user whose phone
+     * number Meta leaves out, named by `user_id` only. Default: the simulator's
+     * `user`.
+     */
+    waId?: string | null | undefined;
+    /**
+     * The user's business-scoped user id, sent as `user_id` on the item and the
+     * contact. Default: none, or a sample id derived from the simulator's `user`
+     * when `waId` is `null`.
+     */
+    userId?: string | undefined;
     /** What the preference is about. Default `marketing_messages`. */
     category?: string | undefined;
     /** `stop` (default) or `resume`. */

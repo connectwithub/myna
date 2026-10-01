@@ -6,10 +6,12 @@ import {
   DELIVERY_STATUSES,
   type DeliveryStatus,
   INBOUND_MESSAGE_TYPES,
+  type InboundContact,
   InboundContactSchema,
   type InboundMessage,
   InboundMessageSchema,
   isTerminalStatus,
+  type MessageStatus,
   MessageStatusSchema,
   MessagesChangeValueSchema,
   nextStatus,
@@ -20,6 +22,7 @@ import {
   TemplateCategoryUpdateSchema,
   TemplateQualityUpdateSchema,
   TemplateStatusUpdateSchema,
+  type UserPreferencesUpdate,
   UserPreferencesUpdateSchema,
   WEBHOOK_FIELDS,
   WebhookChangeSchema,
@@ -37,6 +40,13 @@ const METADATA = { display_phone_number: '15550000000', phone_number_id: '100000
 const USER = '15550001111';
 const CONTACT = { profile: { name: 'Test User' }, wa_id: USER, identity_key_hash: 'c2FtcGxl' };
 const WAMID = 'wamid.sample1';
+/** A business-scoped user id: a country code, a period and an opaque number. */
+const USER_ID = 'US.4821093716550274';
+/** A user who adopted a username and whose phone number Meta leaves out. */
+const USERNAME_CONTACT = {
+  profile: { name: 'Test User', username: 'test.user' },
+  user_id: USER_ID,
+};
 
 function payload(field: string, value: unknown, time?: number) {
   return {
@@ -226,6 +236,27 @@ const INBOUND_SAMPLES: ReadonlyArray<[string, unknown]> = [
     }),
   ],
   ['revoke', inbound({ type: 'revoke', revoke: { original_message_id: 'wamid.sample0' } })],
+  [
+    'text with a business-scoped user id next to the phone number',
+    inbound({ type: 'text', text: { body: 'Hello' }, from_user_id: USER_ID }),
+  ],
+  [
+    'text from a user named by the business-scoped user id only',
+    payload('messages', {
+      messaging_product: 'whatsapp',
+      metadata: METADATA,
+      contacts: [USERNAME_CONTACT],
+      messages: [
+        {
+          from_user_id: USER_ID,
+          id: WAMID,
+          timestamp: '1790000000',
+          type: 'text',
+          text: { body: 'Hello' },
+        },
+      ],
+    }),
+  ],
 ];
 
 const STATUS_SAMPLES: ReadonlyArray<[string, unknown]> = [
@@ -247,6 +278,17 @@ const STATUS_SAMPLES: ReadonlyArray<[string, unknown]> = [
   [
     'sent to a group',
     status({ status: 'sent', recipient_type: 'group', recipient_participant_id: USER }),
+  ],
+  [
+    'delivered to a user named by the business-scoped user id only',
+    payload('messages', {
+      messaging_product: 'whatsapp',
+      metadata: METADATA,
+      contacts: [USERNAME_CONTACT],
+      statuses: [
+        { id: WAMID, status: 'delivered', timestamp: '1790000100', recipient_user_id: USER_ID },
+      ],
+    }),
   ],
 ];
 
@@ -367,6 +409,22 @@ const FIELD_SAMPLES: ReadonlyArray<[string, unknown]> = [
           detail: 'User requested to stop marketing messages',
           category: 'marketing_messages',
           value: 'stop',
+          timestamp: 1790000000,
+        },
+      ],
+    }),
+  ],
+  [
+    'user_preferences of a user named by the business-scoped user id only',
+    payload('user_preferences', {
+      messaging_product: 'whatsapp',
+      metadata: METADATA,
+      contacts: [USERNAME_CONTACT],
+      user_preferences: [
+        {
+          user_id: USER_ID,
+          category: 'marketing_messages',
+          value: 'resume',
           timestamp: 1790000000,
         },
       ],
@@ -585,9 +643,13 @@ describe('documented discriminators with a broken body', () => {
     expect(issuePaths(result)).toEqual([path]);
   });
 
-  it('fail a documented status without its recipient', () => {
-    const result = MessageStatusSchema.safeParse({ id: WAMID, status: 'read', timestamp: '1' });
-    expect(issuePaths(result)).toEqual([['recipient_id']]);
+  it('fail a documented status without its id', () => {
+    const result = MessageStatusSchema.safeParse({
+      status: 'read',
+      timestamp: '1',
+      recipient_id: USER,
+    });
+    expect(issuePaths(result)).toEqual([['id']]);
   });
 
   it('fail a documented field whose value lacks what Myna relies on', () => {
@@ -615,7 +677,7 @@ describe('statuses', () => {
 describe('item schemas', () => {
   it.each([
     ['WebhookMetadataSchema', WebhookMetadataSchema, METADATA, ['phone_number_id']],
-    ['InboundContactSchema', InboundContactSchema, CONTACT, ['wa_id']],
+    ['InboundContactSchema', InboundContactSchema, CONTACT, undefined],
     ['ReferralSchema', ReferralSchema, REFERRAL, undefined],
     ['WebhookErrorSchema', WebhookErrorSchema, ERROR, ['code']],
     ['PricingSchema', PricingSchema, PRICING, undefined],
@@ -680,6 +742,33 @@ describe('item schemas', () => {
       }
     },
   );
+});
+
+describe('users named by a business-scoped user id', () => {
+  it('parse a message, a contact, a status and a preference without the phone number', () => {
+    const message = { from_user_id: USER_ID, id: WAMID, timestamp: '1', type: 'reaction' };
+    const reaction = { ...message, reaction: { message_id: 'wamid.sample0', emoji: '👍' } };
+    expect(InboundMessageSchema.parse(reaction)).toEqual(reaction);
+    expect(InboundContactSchema.parse(USERNAME_CONTACT)).toEqual(USERNAME_CONTACT);
+    const update = { id: WAMID, status: 'read', timestamp: '1', recipient_user_id: USER_ID };
+    expect(MessageStatusSchema.parse(update)).toEqual(update);
+    const preferences = {
+      user_preferences: [{ user_id: USER_ID, category: 'marketing_messages', value: 'stop' }],
+    };
+    expect(UserPreferencesUpdateSchema.parse(preferences)).toEqual(preferences);
+  });
+
+  it('type the phone number as optional and the user id as an optional string', () => {
+    expectTypeOf<InboundMessage['from']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<InboundMessage['from_user_id']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<InboundContact['wa_id']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<InboundContact['user_id']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<MessageStatus['recipient_id']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<MessageStatus['recipient_user_id']>().toEqualTypeOf<string | undefined>();
+    type Preference = UserPreferencesUpdate['user_preferences'][number];
+    expectTypeOf<Preference['wa_id']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Preference['user_id']>().toEqualTypeOf<string | undefined>();
+  });
 });
 
 describe('InboundMessage', () => {

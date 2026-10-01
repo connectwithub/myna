@@ -31,17 +31,22 @@ function isReply<R extends ReplyType>(
 }
 
 /**
- * The sender's entry in `value.contacts`: the one whose `wa_id` equals `from`,
- * else the only one, else `undefined`. A user's `wa_id` and phone number can
- * differ, so with several contacts and no match nothing is guessed.
+ * The sender's entry in `value.contacts`: the one whose `wa_id` equals `from` or
+ * whose `user_id` equals `from_user_id`, else the only one, else `undefined`. A
+ * user's `wa_id` and phone number can differ, so with several contacts and no
+ * match nothing is guessed.
  */
 function contactOf(
-  from: string,
+  message: InboundMessage,
   contacts: ReadonlyArray<InboundContact>,
 ): InboundContact | undefined {
+  const { from, from_user_id: userId } = message;
   return (
-    contacts.find((contact) => contact.wa_id === from) ??
-    (contacts.length === 1 ? contacts[0] : undefined)
+    contacts.find(
+      (contact) =>
+        (from !== undefined && contact.wa_id === from) ||
+        (userId !== undefined && contact.user_id === userId),
+    ) ?? (contacts.length === 1 ? contacts[0] : undefined)
   );
 }
 
@@ -55,7 +60,8 @@ function shared<N extends MessageEvent['name']>(
     ...eventBase(change, name, messageKey(message.id), fromUnixSeconds(message.timestamp)),
     messageId: message.id,
     from: message.from,
-    contact: contactOf(message.from, change.contacts),
+    fromUserId: message.from_user_id,
+    contact: contactOf(message, change.contacts),
     replyTo: message.context?.id,
     referral: message.referral,
   };
@@ -86,8 +92,11 @@ function parseFlowResponse(json: string): {
  * and reply fields, the message as Meta sent it, and the fields of its kind.
  *
  * - `occurredAt` is the message's own `timestamp`.
- * - `contact` is the `value.contacts` entry whose `wa_id` equals `from`, else the
- *   only entry, else `undefined`.
+ * - `from` is the sender's phone number and `fromUserId` their business-scoped
+ *   user id; Meta leaves the number out for a user with a username whose number
+ *   it cannot share.
+ * - `contact` is the `value.contacts` entry whose `wa_id` equals `from` or whose
+ *   `user_id` equals `fromUserId`, else the only entry, else `undefined`.
  * - `replyTo` is `context.id` and `referral` is the Click to WhatsApp ad object,
  *   on any kind.
  * - A reaction without an `emoji` (or with an empty one) has `emoji: undefined`:

@@ -386,6 +386,54 @@ describe('scrub', () => {
     expect(WebhookPayloadSchema.parse(out)).toEqual(out);
   });
 
+  it('removes business-scoped user ids and usernames, mapping one user id to one placeholder', () => {
+    const userId = 'GB.7731904456120938';
+    const parentId = 'GB.ENT.5512098873410';
+    const value = {
+      messaging_product: 'whatsapp',
+      metadata: { display_phone_number: DISPLAY, phone_number_id: PHONE_NUMBER_ID },
+      contacts: [
+        {
+          profile: { name: NAME, username: 'alice.example' },
+          user_id: userId,
+          parent_user_id: parentId,
+        },
+      ],
+      messages: [
+        {
+          from_user_id: userId,
+          from_parent_user_id: parentId,
+          id: WAMID_IN,
+          timestamp: '1790000000',
+          type: 'text',
+          text: { body: 'Is my order on its way?' },
+        },
+      ],
+      statuses: [
+        {
+          id: WAMID_OUT,
+          status: 'delivered',
+          timestamp: '1790000001',
+          recipient_user_id: userId,
+          recipient_parent_user_id: parentId,
+        },
+      ],
+    };
+    const payload = {
+      object: 'whatsapp_business_account',
+      entry: [{ id: WABA, changes: [{ field: 'messages', value }] }],
+    };
+    const out = scrub(payload);
+    const text = JSON.stringify(out);
+    for (const secret of [userId, parentId, 'alice.example', NAME]) {
+      expect(text).not.toContain(secret);
+    }
+    const scrubbed = out.entry[0]?.changes[0]?.value;
+    expect(scrubbed?.messages[0]?.from_user_id).toBe(scrubbed?.contacts[0]?.user_id);
+    expect(scrubbed?.statuses[0]?.recipient_user_id).toBe(scrubbed?.contacts[0]?.user_id);
+    expect(WebhookPayloadSchema.parse(out)).toEqual(out);
+  });
+
   it('replaces the given secrets wherever they appear', () => {
     const out = scrub(
       { note: `phone ${PHONE_NUMBER_ID} on account ${WABA}, recipient +447700900999` },

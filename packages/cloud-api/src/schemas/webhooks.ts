@@ -219,15 +219,30 @@ export const WebhookMetadataSchema = z.looseObject({
  */
 export type WebhookMetadata = z.output<typeof WebhookMetadataSchema>;
 
-/** A WhatsApp user who sent a message, from `value.contacts`. */
+/**
+ * A WhatsApp user who sent a message, from `value.contacts`. A user who has
+ * adopted a username may have no `wa_id`: Meta leaves the phone number out when
+ * it cannot share it, and `user_id` identifies the user instead.
+ */
 export const InboundContactSchema = z.looseObject({
-  /** The user's WhatsApp id. It can differ from the phone number the user messages from. */
-  wa_id: z.string(),
+  /**
+   * The user's WhatsApp id. It can differ from the phone number the user messages
+   * from, and is absent when Meta does not share the user's phone number.
+   */
+  wa_id: z.string().optional(),
+  /**
+   * The user's business-scoped user id: a country code and a period, then up to
+   * 128 letters and digits. The same user has a different one for each business
+   * portfolio.
+   */
+  user_id: z.string().optional(),
   /** The user's WhatsApp profile. */
   profile: z
     .looseObject({
       /** The name the user set in WhatsApp. */
       name: z.string().optional(),
+      /** The user's WhatsApp username, when they have adopted one. */
+      username: z.string().optional(),
     })
     .optional(),
   /** Present only when the identity change check is enabled for the number. */
@@ -339,8 +354,13 @@ const InboundContextSchema = z.looseObject({
 
 /** Fields every inbound message has. */
 const inbound = {
-  /** The sender's phone number, digits only. */
-  from: z.string(),
+  /**
+   * The sender's phone number, digits only. Absent when the sender has adopted a
+   * username and Meta cannot share the number; `from_user_id` is there instead.
+   */
+  from: z.string().optional(),
+  /** The sender's business-scoped user id. */
+  from_user_id: z.string().optional(),
   /** The message id (`wamid.…`). */
   id: z.string().min(1),
   /** When the message was sent, in Unix seconds, as a string. */
@@ -804,8 +824,14 @@ const statusFields = {
   id: z.string().min(1),
   /** When the status changed, in Unix seconds, as a string. */
   timestamp: z.string(),
-  /** The recipient's phone number, or a group id for a group message. */
-  recipient_id: z.string(),
+  /**
+   * The recipient's phone number, or a group id for a group message. Absent when
+   * the message was sent to a business-scoped user id and Meta cannot share the
+   * number; `recipient_user_id` is there instead.
+   */
+  recipient_id: z.string().optional(),
+  /** The recipient's business-scoped user id. */
+  recipient_user_id: z.string().optional(),
   /** The `biz_opaque_callback_data` the message was sent with. */
   biz_opaque_callback_data: z.string().optional(),
   /** The conversation, when Meta sends one. */
@@ -1012,11 +1038,14 @@ export const PhoneNumberQualityUpdateSchema = z.looseObject({
   event: z.string(),
   /** The number's display form. */
   display_phone_number: z.string().optional(),
-  /** The messaging limit tier, e.g. `TIER_2K`. Meta is replacing it with `max_daily_conversations_per_business`. */
+  /**
+   * The messaging limit tier, e.g. `TIER_2K`, on payloads from before February
+   * 2026, when Meta replaced it with `max_daily_conversations_per_business`.
+   */
   current_limit: z.string().optional(),
   /** The tier before a messaging limit change. */
   old_limit: z.string().optional(),
-  /** The messaging limit tier, e.g. `TIER_2K`. */
+  /** The daily messaging limit, e.g. `TIER_2K`. */
   max_daily_conversations_per_business: z.string().optional(),
 });
 
@@ -1064,8 +1093,10 @@ export const UserPreferencesUpdateSchema = z.looseObject({
   /** One entry per preference change. */
   user_preferences: z.array(
     z.looseObject({
-      /** The user's WhatsApp id. */
-      wa_id: z.string(),
+      /** The user's WhatsApp id; absent when Meta does not share the user's phone number. */
+      wa_id: z.string().optional(),
+      /** The user's business-scoped user id. */
+      user_id: z.string().optional(),
       /** What the preference is about: `marketing_messages`. */
       category: z.string(),
       /** `stop` or `resume`. */

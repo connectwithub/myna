@@ -43,7 +43,11 @@ export interface WebhookErrorContext {
 
 /** What a handler gets besides its event. */
 export interface HandlerContext {
-  /** Aborted when the dispatch budget runs out while this handler call is running. */
+  /**
+   * Aborted when the dispatch budget runs out while this handler call is
+   * running. The call is then reported once, as a timeout; whatever it rejects
+   * with afterwards is ignored.
+   */
   readonly signal: AbortSignal;
 }
 
@@ -85,7 +89,8 @@ export interface WebhookRouterOptions {
    * Told about every problem after the response is decided: signature failures,
    * unreadable bodies and items, store failures, handler errors and timeouts.
    * Errors it throws are ignored. Default: one line to `console.error` with the
-   * phase, the event name, the key and the error message.
+   * phase, the event name and the error message; never the event's key (a
+   * `user.preference` key holds the user's phone number) or its content.
    */
   onError?: ((error: unknown, context: WebhookErrorContext) => void | Promise<void>) | undefined;
 }

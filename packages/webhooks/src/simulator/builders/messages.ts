@@ -9,6 +9,7 @@ import {
   messagesValue,
   opaque,
   optional,
+  sampleUserId,
 } from './context.js';
 import { webhookError } from './errors.js';
 
@@ -18,7 +19,7 @@ type MessageName = Extract<keyof BuildInput, `message.${string}`>;
 /** Fields every message builder accepts. */
 type MessageFields = Pick<
   BuildInput['message.text'],
-  'id' | 'from' | 'profileName' | 'timestamp' | 'replyTo' | 'referral' | 'forwarded'
+  'id' | 'from' | 'fromUserId' | 'profileName' | 'timestamp' | 'replyTo' | 'referral' | 'forwarded'
 >;
 
 /** Fields every media message builder accepts. */
@@ -40,7 +41,9 @@ const MEDIA_URL = 'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mi
 
 /**
  * One inbound message of `type` with its `body` fields, in a `messages` change
- * that lists the sender in `contacts`.
+ * that lists the sender in `contacts`. With `from: null` the sender is named by
+ * the business-scoped user id alone, as Meta does for a user with a username
+ * whose phone number it cannot share.
  */
 function inbound(
   context: BuildContext,
@@ -49,7 +52,8 @@ function inbound(
   body: Readonly<Record<string, unknown>>,
   shape: Shape = {},
 ): WebhookPayload {
-  const from = input.from ?? context.user;
+  const from = input.from === null ? undefined : (input.from ?? context.user);
+  const userId = input.fromUserId ?? (input.from === null ? sampleUserId(context.user) : undefined);
   const id = input.id ?? context.nextMessageId();
   const replyTo = input.replyTo ?? (shape.reply === true ? context.nextMessageId() : undefined);
   const messageContext =
@@ -62,7 +66,8 @@ function inbound(
       : undefined;
   const message = {
     ...optional('context', messageContext),
-    from,
+    ...optional('from', from),
+    ...optional('from_user_id', userId),
     id,
     timestamp: itemTimestamp(input.timestamp, context),
     type,
@@ -72,7 +77,13 @@ function inbound(
   const contacts: InboundContact[] | undefined =
     shape.contact === false
       ? undefined
-      : [{ profile: { name: input.profileName ?? context.profileName }, wa_id: from }];
+      : [
+          {
+            profile: { name: input.profileName ?? context.profileName },
+            ...optional('wa_id', from),
+            ...optional('user_id', userId),
+          },
+        ];
   return envelope(
     context,
     'messages',

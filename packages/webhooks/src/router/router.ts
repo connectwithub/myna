@@ -397,8 +397,10 @@ export class WebhookRouter {
   /**
    * One handler call with its own signal. Resolves `true` when it failed, as
    * soon as it settles, or as soon as its signal is aborted: a call cut off by
-   * the budget no longer holds up the rest of the payload, and if it fails later
-   * for a reason other than the abort, that failure is still reported.
+   * the budget no longer holds up the rest of the payload. Such a call has been
+   * reported once, as a timeout, so whatever it rejects with afterwards (the
+   * abort reason, an `AbortError` from an API it passed the signal to, or any
+   * other error) is swallowed.
    */
   #call(
     handler: WebhookHandler,
@@ -409,10 +411,8 @@ export class WebhookRouter {
     const { signal } = controller;
     if (inFlight !== undefined) inFlight.current = { event, controller };
     const fail = (error: unknown): true => {
-      // A handler that gave up with the abort reason was reported as a timeout.
-      if (!(signal.aborted && error === signal.reason)) {
-        this.#report(error, { phase: 'handler', event });
-      }
+      // A call cut off by the budget was already reported as a timeout.
+      if (!signal.aborted) this.#report(error, { phase: 'handler', event });
       return true;
     };
     let result: unknown;
@@ -476,11 +476,14 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
   );
 }
 
-/** The default `onError`: one line with the phase, the event's name and key, and the message. */
+/**
+ * The default `onError`: one line with the phase, the event's name and the
+ * error message. Never the key, which for some events holds a phone number, and
+ * never the event's content.
+ */
 function logError(error: unknown, context: WebhookErrorContext): void {
   const { phase, event } = context;
-  const subject =
-    event === undefined ? '' : ` ${event.name}${event.key === undefined ? '' : ` ${event.key}`}`;
+  const subject = event === undefined ? '' : ` ${event.name}`;
   const message = error instanceof Error ? error.message : String(error);
   console.error(`@mynakit/webhooks: ${phase}${subject}: ${message}`);
 }

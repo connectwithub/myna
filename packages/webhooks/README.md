@@ -27,6 +27,7 @@ const router = new WebhookRouter({
 });
 
 router.on('message.text', async (event) => {
+  if (event.from === undefined) return; // a username without a shared number; see Usernames
   await wa.messages.sendText({
     to: event.from,
     body: `You said: ${event.text}`,
@@ -89,7 +90,7 @@ A payload from Meta can hold several entries, each with several changes, each wi
 | `phone_number.quality` | a phone number's messaging limit or throughput changed | `event` |
 | `phone_number.name` | Meta decided on a display name request | `decision`, `requestedName` |
 | `change.unknown` | any field Myna does not type, or a `messages` change with nothing in it | `value` |
-| `user.preference` | a user stopped or resumed marketing messages | `waId`, `category`, `preference` |
+| `user.preference` | a user stopped or resumed marketing messages | `waId`, `userId`, `category`, `preference` |
 
 `WEBHOOK_EVENT_NAMES` lists every name in this order.
 
@@ -100,7 +101,7 @@ Every event carries:
 - `phoneNumberId` and `displayPhoneNumber`, from the change's `metadata`, when the change has one. Template, account and phone number updates carry no metadata, so these are `undefined` there.
 - `occurredAt`, a `Date`: the item's own timestamp for messages, statuses and preference changes, otherwise `entry.time`. It is `undefined` when Meta sent none.
 
-A message event adds `messageId`, `from` (digits, no plus sign), `contact` (the `value.contacts` entry whose `wa_id` equals `from`, else the only entry, else `undefined`), `replyTo` (`context.id`), `referral` (the Click to WhatsApp ad the message came from, on any message type) and `message`, the wire object with unknown fields kept. A status event adds `messageId`, `recipientId`, `status`, `callbackData` (what the message was sent with), `pricing`, `conversation`, `errors` and `update`. Meta sends `pricing` on `sent` and on one of `delivered` and `read`, and from Graph API v24.0 leaves `conversation` out except inside a free entry point window. Errors on `status.failed`, `message.unsupported` and `platform.error` are classified with `classifyMetaError`, so each has Meta's `code`, `title`, `message` and `details` next to a `category` and `retryable`. Every other event adds `update`, the wire value. Template ids are strings, although Meta sends a number.
+A message event adds `messageId`, `from` (digits, no plus sign), `fromUserId` (the business-scoped user id), `contact` (the `value.contacts` entry whose `wa_id` equals `from` or whose `user_id` equals `fromUserId`, else the only entry, else `undefined`), `replyTo` (`context.id`), `referral` (the Click to WhatsApp ad the message came from, on any message type) and `message`, the wire object with unknown fields kept. A status event adds `messageId`, `recipientId`, `recipientUserId`, `status`, `callbackData` (what the message was sent with), `pricing`, `conversation`, `errors` and `update`. Meta sends `pricing` on `sent` and on one of `delivered` and `read`, and from Graph API v24.0 leaves `conversation` out except inside a free entry point window. Errors on `status.failed`, `message.unsupported` and `platform.error` are classified with `classifyMetaError`, so each has Meta's `code`, `title`, `message` and `details` next to a `category` and `retryable`. Every other event adds `update`, the wire value. Template ids are strings, although Meta sends a number.
 
 `on()` takes an exact name, a group (the part of a name before the dot: `message`, `status`, `platform`, `template`, `account`, `phone_number`, `change` or `user`) or `'*'` for everything. An event reaches every handler that matches it, in the order they were registered. `on()` returns a function that removes the handler.
 
@@ -148,6 +149,26 @@ router.on('message.image', async (event) => {
 });
 ```
 
+### Usernames
+
+WhatsApp users can adopt a username and keep their phone number to themselves. Meta's webhooks name every user by a business-scoped user id as well, unique to the pair of that user and your business portfolio, and leave the phone number out when the user has a username and Meta cannot share the number (no recent conversation with your number, say). Then a message has `from` undefined and `fromUserId` set, and its contact has a `user_id` and no `wa_id`; a status has `recipientId` undefined and `recipientUserId` set; a preference change has `waId` undefined and `userId` set. Keep the user id next to the number in your contact records and look users up by whichever is present. Deduplication does not depend on the number: message and status keys use Meta's message ids, and a preference change without a `wa_id` is keyed by the user id. `@mynakit/cloud-api` sends to phone numbers only for now, so a user known only by a user id cannot be answered through it yet.
+
+<!-- example: usernames -->
+```ts
+import { WebhookSimulator } from '@mynakit/webhooks/simulator';
+
+router.on('message.text', (event) => {
+  // The phone number when Meta shares it, otherwise the business-scoped user id.
+  const user = event.from ?? event.fromUserId;
+  console.log(user, 'says', event.text);
+});
+
+// The simulator builds the username form with `from: null`.
+const sim = new WebhookSimulator({ appSecret: process.env.MYNA_APP_SECRET! });
+const hidden = sim.build('message.text', { from: null, fromUserId: 'US.4821093716550274', body: 'Hi' });
+await sim.deliver(router, hidden);
+```
+
 ## Deduplication
 
 Meta delivers at least once. If a request is not answered with a 200 it retries, with decreasing frequency, for up to seven days, and Meta warns that retries produce duplicates, sometimes inside a different batch. So the router deduplicates per event, not per body: the keys below come from Meta's own identifiers, and a message that arrives again in another payload is still dropped.
@@ -162,7 +183,7 @@ Meta delivers at least once. If a request is not answered with a 200 it retries,
 | `account.update` | `account.update:{wabaId}:{event}:{time}` |
 | `phone_number.quality` | `phone_number.quality:{wabaId}:{displayPhoneNumber}:{event}:{time}` |
 | `phone_number.name` | `phone_number.name:{wabaId}:{displayPhoneNumber}:{decision}:{time}` |
-| `user.preference` | `user.preference:{waId}:{category}:{preference}:{timestamp}` |
+| `user.preference` | `user.preference:{waId}:{category}:{preference}:{timestamp}`, with `{userId}` when there is no `waId` |
 | `platform.error`, `change.unknown` | none: dispatched on every delivery |
 
 `{time}` is `entry.time` (empty when Meta sent none). It keeps a genuine repeat, a template approved, paused and approved again, from being dropped as a duplicate; if Meta re-stamps a redelivery, the duplicate reaches your handler, which is the safe direction. Two events with the same key in one payload dispatch once.
@@ -228,7 +249,7 @@ router.on('message.text', (event) => {
 
 After the signature and the claims, the router dispatches in one of two modes, set with `dispatch`.
 
-- **`'await'`** (the default). Handlers run in document order, one call at a time. The response goes out when they have all finished or when `dispatchBudgetMs` (3 000 ms) runs out, whichever comes first. If the budget runs out, the `AbortSignal` that the handler call in flight received is aborted, `onError` gets `phase: 'timeout'`, and the rest of the payload keeps dispatching after the response.
+- **`'await'`** (the default). Handlers run in document order, one call at a time. The response goes out when they have all finished or when `dispatchBudgetMs` (3 000 ms) runs out, whichever comes first. If the budget runs out, the `AbortSignal` that the handler call in flight received is aborted, `onError` gets `phase: 'timeout'`, and the rest of the payload keeps dispatching after the response. That call is reported once: whatever it rejects with afterwards, such as the `AbortError` of a timer it passed the signal to, is ignored.
 - **`'background'`**. The response goes out first and the handlers run after it, in the same order. This suits a long-running server that wants its 200 out first.
 
 Await is the default because serverless runtimes may freeze or stop a function once it has answered, so work started after the response can vanish, and because it gives back-pressure: Meta's concurrent deliveries bound your concurrent handler work. Meta publishes no timeout for WhatsApp webhooks, but it redelivers slow answers and can disable a subscription that keeps failing, so the wait is bounded. Three seconds is far more than a handler that only enqueues needs and well under common proxy and serverless limits. Keys are claimed before the response in both modes.
@@ -315,9 +336,9 @@ export async function work(): Promise<void> {
 }
 ```
 
-A router that stays in front of the work can also just enqueue from its handlers, for instance `queue.add('reply', { messageId: event.messageId, from: event.from })`.
+A router that stays in front of the work can also just enqueue from its handlers, for instance `queue.add('reply', { messageId: event.messageId, from: event.from })`. If such a receiving router hands whole payloads to a worker that calls `router.dispatch()`, run it with `dedupe: false` or with a store of its own: it claims every key before its handlers run, so a worker that shares its store finds every event already claimed and dispatches nothing but duplicates.
 
-Ordering is yours to provide when it matters. The events of one payload reach handlers in document order. Across payloads there is no guarantee: Meta sends unordered, and concurrent requests interleave. A status can even arrive before `send` has resolved, so record the outbound message before sending, or reconcile by `callbackData` (see Status tracking). Per-contact ordering belongs in your queue, keyed by `from` or `recipientId`.
+Ordering is yours to provide when it matters. The events of one payload reach handlers in document order. Across payloads there is no guarantee: Meta sends unordered, and concurrent requests interleave. A status can even arrive before `send` has resolved, so record the outbound message before sending, or reconcile by `callbackData` (see Status tracking). Per-contact ordering belongs in your queue, keyed by `from` or `recipientId` (`fromUserId` or `recipientUserId` when Meta leaves the number out).
 
 ## Adapters
 
@@ -373,7 +394,9 @@ const app = express();
 
 // Meta verifies the callback URL with a GET: there is no body to read.
 app.get('/webhook', webhook);
-// The bytes exactly as received; Express answers 413 itself above the router's cap.
+// The bytes exactly as received. express.raw() stops at 100 kB unless told otherwise, far
+// below Meta's batches of up to 3 MB, so raise its limit to the router's cap (4 MiB, '4mb').
+// Express then answers 413 itself above it.
 app.post('/webhook', express.raw({ type: 'application/json', limit: router.maxBodyBytes }), webhook);
 
 app.listen(3000);
@@ -484,7 +507,7 @@ await wa.messages.sendText({
 - **A missing, malformed or wrong signature gets 401,** and nothing is decoded, parsed, claimed or dispatched. `onError` is told with a `WebhookSignatureError` whose `reason` is `missing`, `malformed` or `mismatch`, and `phase: 'signature'`.
 - **Body cap.** `maxBodyBytes` (4 MiB by default; Meta documents payloads of up to 3 MB) is checked before the HMAC, so an oversized body is refused before any hashing. Adapters stop reading at the cap and do not buffer the excess.
 - **Secret rotation.** `appSecret` takes one secret, or two while you roll one over. A payload signed with either passes, and a third secret gets 401. The constructor throws for none, for three or more, and for an empty one, as it does for an empty `verifyToken`.
-- **Never log bodies.** Nothing in this package logs, stores or attaches to an error a body, the signature header, an app secret or the verify token. The default `onError` writes one line with the phase, the event name, the key and the error message, and no event content. Keep your own handlers and `onError` to the same standard: a webhook body is a customer's message.
+- **Never log bodies.** Nothing in this package logs, stores or attaches to an error a body, the signature header, an app secret or the verify token. The default `onError` writes one line with the phase, the event name and the error message: no event content, and not the key either, since a `user.preference` key holds the user's phone number. Keep your own handlers and `onError` to the same standard: a webhook body is a customer's message.
 
 <!-- example: rotation -->
 ```ts
@@ -515,7 +538,7 @@ router.on('message.text', (event) => {
 | `dispatch` | `'await'` | `'await'` or `'background'` |
 | `dispatchBudgetMs` | `3000` | applies to `'await'` only |
 | `maxBodyBytes` | `4194304` | readable as `router.maxBodyBytes` |
-| `onError` | one line to `console.error`: phase, event name, key, error message | `(error, context) => void \| Promise<void>`; `context` is `{ phase, event?, issues? }` |
+| `onError` | one line to `console.error`: phase, event name, error message | `(error, context) => void \| Promise<void>`; `context` is `{ phase, event?, issues? }` |
 
 `WEBHOOK_DEFAULTS` holds the numbers. `new MemoryDedupeStore({ maxEntries, now })` takes the size and an injectable clock.
 
@@ -559,7 +582,7 @@ console.log(remote.status); // 200
 server.close();
 ```
 
-`build(name, input?)` exists for every name in `WEBHOOK_EVENT_NAMES`. Every input is optional and overrides a realistic default, and every field an event adds in the table above can be set through it. Message inputs also share `id`, `from`, `profileName`, `timestamp`, `replyTo`, `referral` and `forwarded`; status inputs share `messageId`, `recipientId`, `callbackData`, `pricing` and `conversation`. `referral: true` adds a sample Click to WhatsApp ad referral to any message. `batch([a, b, c])` joins payloads into one body whose events dispatch in that order, as Meta's batches do. `request(payload)` returns the signed `WebhookRequest` for `router.handle()`, or for building a request of your framework's own, and `sign(body)` is the signature header's value.
+`build(name, input?)` exists for every name in `WEBHOOK_EVENT_NAMES`. Every input is optional and overrides a realistic default, and every field an event adds in the table above can be set through it. Message inputs also share `id`, `from`, `fromUserId`, `profileName`, `timestamp`, `replyTo`, `referral` and `forwarded`; status inputs share `messageId`, `recipientId`, `recipientUserId`, `callbackData`, `pricing` and `conversation`. `from: null` builds the username form of a message (see Usernames): no phone number, and the sender named by `fromUserId`, or by a sample business-scoped user id derived from the simulator's `user`. `recipientId: null` and `recipientUserId` do the same for a status, and `waId: null` and `userId` for a preference change. `referral: true` adds a sample Click to WhatsApp ad referral to any message. `batch([a, b, c])` joins payloads into one body whose events dispatch in that order, as Meta's batches do. `request(payload)` returns the signed `WebhookRequest` for `router.handle()`, or for building a request of your framework's own, and `sign(body)` is the signature header's value.
 
 `deliver(target, payload, options?)` takes a router, or a URL as a string or a `URL`. Its options are `signature` (a value to send instead of the computed one, or `null` to send none), `appSecret` (to sign with another secret) and `headers`. Over HTTP the simulator POSTs `application/json` with `X-Hub-Signature-256`, and adds `x-myna-simulator: 1`, a marker your own infrastructure can use to tell test traffic from Meta's. The router ignores it and never skips verification because of it. The simulator delivers only to loopback hosts (`localhost`, `127.0.0.0/8`, `::1`) unless `allowRemote` is set, so it cannot be pointed at a production endpoint by accident, and it never forwards anything it receives.
 
@@ -674,7 +697,7 @@ myna-webhooks events
 myna-webhooks --help
 ```
 
-The secret comes from `--app-secret` or from `MYNA_APP_SECRET`; prefer the environment variable, which keeps the secret out of your shell history. The CLI never prints it. `--input` is the builder's input as JSON. `--from` sets the sender of a message, or the recipient of a status; `--message-id` sets a message's `id`, or a status's `messageId`; `--text` sets the body of `message.text`. As in the library, only loopback URLs are accepted unless you pass `--allow-remote`. The exit code is 0 when every delivery got a 2xx answer, 1 on any other answer or a network error, and 2 on a usage error.
+The secret comes from `--app-secret` or from `MYNA_APP_SECRET`; prefer the environment variable, which keeps the secret out of your shell history. The CLI never prints it. `--input` is the builder's input as JSON. `--from` sets the sender of a message, or the recipient of a status; `--message-id` sets a message's `id`, or a status's `messageId`; `--text` sets the body of `message.text`. As in the library, only loopback URLs are accepted unless you pass `--allow-remote`. Each delivery prints one line, `<event or file>: <status>`, and for an answer that is not 2xx the start of its body follows on the same line (up to 200 characters, whitespace collapsed): `message.text: 200`, or `fixtures/webhooks/1-text.json: 401 Unauthorized`. The exit code is 0 when every delivery got a 2xx answer, 1 on any other answer or a network error, and 2 on a usage error.
 
 ## Recording real webhooks
 

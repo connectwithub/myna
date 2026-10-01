@@ -101,6 +101,12 @@ const OTHER_ID_KEYS = new Set([
 ]);
 const URL_KEYS = new Set(['source_url', 'image_url', 'video_url', 'thumbnail_url']);
 const TOKEN_KEYS = new Set([
+  'from_user_id',
+  'user_id',
+  'recipient_user_id',
+  'parent_user_id',
+  'from_parent_user_id',
+  'recipient_parent_user_id',
   'ctwa_clid',
   'biz_opaque_callback_data',
   'identity_key_hash',
@@ -132,7 +138,8 @@ const TEXT_UNDER: Readonly<Record<string, ReadonlySet<string>>> = {
 
 /**
  * Replace every private value in a recorded webhook body with a fixed
- * placeholder: phone numbers and WhatsApp ids, profile and contact names, the
+ * placeholder: phone numbers and WhatsApp ids, business-scoped user ids and
+ * usernames, profile and contact names, the
  * business account and phone-number ids, `wamid`s, media ids and URLs, message
  * text, captions, file names, locations, contact cards, referral fields,
  * callback data, flow answers and tokens, identity key hashes, conversation and
@@ -213,7 +220,9 @@ export function scrub<T>(value: T, secrets: ScrubSecrets = {}): T {
     if (key === 'message_id' || key === 'original_message_id') return counted(node, 'wamid');
     if (key === 'message_template_id') return String(templateId(node));
     if (OTHER_ID_KEYS.has(key)) return counted(node, 'otherId');
-    if (key === 'name' && parent.key === 'profile') return text(node, 'name');
+    if ((key === 'name' || key === 'username') && parent.key === 'profile') {
+      return text(node, 'name');
+    }
     if (NAME_KEYS.has(key)) return text(node, 'name');
     if (key === 'requested_verified_name' || key === 'verified_name')
       return PLACEHOLDERS.verifiedName;

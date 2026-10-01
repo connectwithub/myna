@@ -82,6 +82,7 @@ function messageSample(
     derived: {
       messageId: id,
       from: USER,
+      fromUserId: undefined,
       contact: options.contacts === false ? undefined : CONTACT,
       replyTo: options.replyTo,
       referral: undefined,
@@ -149,6 +150,7 @@ function statusSample(
     derived: {
       messageId: 'wamid.out1',
       recipientId: USER,
+      recipientUserId: undefined,
       status,
       callbackData: undefined,
       pricing: undefined,
@@ -529,7 +531,12 @@ const SAMPLES: Readonly<Record<WebhookEventName, Sample>> = {
       occurredAt: new Date(1790000300 * 1000),
       metadata: true,
       raw: { at: 'update', value: item },
-      derived: { waId: USER, category: 'marketing_messages', preference: 'stop' },
+      derived: {
+        waId: USER,
+        userId: 'US.13491208655302741918',
+        category: 'marketing_messages',
+        preference: 'stop',
+      },
     } satisfies Sample;
   })(),
 };
@@ -597,5 +604,120 @@ describe('events built from Meta payloads', () => {
       expect(events[0]?.name).toBe(name);
       expect(events[0]?.key?.startsWith('message:')).toBe(true);
     }
+  });
+});
+
+describe('events of a user named by a business-scoped user id', () => {
+  const USER_ID = 'US.4821093716550274';
+  const USERNAME_CONTACT = {
+    profile: { name: 'Test User', username: 'test.user' },
+    user_id: USER_ID,
+  };
+
+  it('gives a message without a phone number its user id, and matches the contact by it', () => {
+    const other = { profile: { name: 'Someone Else' }, user_id: 'US.1100000000000001' };
+    const { events, issues } = toWebhookEvents(
+      envelope('messages', {
+        messaging_product: 'whatsapp',
+        metadata: METADATA,
+        contacts: [other, USERNAME_CONTACT],
+        messages: [
+          {
+            from_user_id: USER_ID,
+            id: 'wamid.u1',
+            timestamp: ITEM_TIME,
+            type: 'text',
+            text: { body: 'Hello' },
+          },
+        ],
+      }),
+    );
+    expect(issues).toEqual([]);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      name: 'message.text',
+      key: 'message:wamid.u1',
+      messageId: 'wamid.u1',
+      fromUserId: USER_ID,
+      contact: USERNAME_CONTACT,
+      text: 'Hello',
+    });
+    expect(events[0]).toHaveProperty('from', undefined);
+  });
+
+  it('keeps both the phone number and the user id when Meta sends both', () => {
+    const { events } = toWebhookEvents(
+      envelope('messages', {
+        messaging_product: 'whatsapp',
+        metadata: METADATA,
+        contacts: [{ ...CONTACT, user_id: USER_ID }],
+        messages: [
+          {
+            from: USER,
+            from_user_id: USER_ID,
+            id: 'wamid.u2',
+            timestamp: ITEM_TIME,
+            type: 'text',
+            text: { body: 'Hi' },
+          },
+        ],
+      }),
+    );
+    expect(events[0]).toMatchObject({
+      from: USER,
+      fromUserId: USER_ID,
+      contact: { ...CONTACT, user_id: USER_ID },
+    });
+  });
+
+  it('gives a status without a phone number its recipient user id, with the usual key', () => {
+    const { events, issues } = toWebhookEvents(
+      envelope('messages', {
+        messaging_product: 'whatsapp',
+        metadata: METADATA,
+        contacts: [USERNAME_CONTACT],
+        statuses: [
+          {
+            id: 'wamid.out9',
+            status: 'delivered',
+            timestamp: ITEM_TIME,
+            recipient_user_id: USER_ID,
+          },
+        ],
+      }),
+    );
+    expect(issues).toEqual([]);
+    expect(events[0]).toMatchObject({
+      name: 'status.delivered',
+      key: 'status:wamid.out9:delivered',
+      recipientUserId: USER_ID,
+    });
+    expect(events[0]).toHaveProperty('recipientId', undefined);
+  });
+
+  it('keys a preference change without a wa_id by the user id', () => {
+    const { events, issues } = toWebhookEvents(
+      envelope('user_preferences', {
+        messaging_product: 'whatsapp',
+        metadata: METADATA,
+        contacts: [USERNAME_CONTACT],
+        user_preferences: [
+          {
+            user_id: USER_ID,
+            category: 'marketing_messages',
+            value: 'stop',
+            timestamp: 1790000300,
+          },
+        ],
+      }),
+    );
+    expect(issues).toEqual([]);
+    expect(events[0]).toMatchObject({
+      name: 'user.preference',
+      key: `user.preference:${USER_ID}:marketing_messages:stop:1790000300`,
+      userId: USER_ID,
+      preference: 'stop',
+    });
+    expect(events[0]).toHaveProperty('waId', undefined);
   });
 });

@@ -429,11 +429,11 @@ describe('toWebhookEvents', () => {
       ['entry', 0, 'changes', 0, 'value', 'event'],
     ],
     [
-      'a preference change without its user',
+      'a preference change without its category',
       body('user_preferences', {
-        user_preferences: [{ category: 'marketing_messages', value: 'stop' }],
+        user_preferences: [{ wa_id: USER, value: 'stop' }],
       }),
-      ['entry', 0, 'changes', 0, 'value', 'user_preferences', 0, 'wa_id'],
+      ['entry', 0, 'changes', 0, 'value', 'user_preferences', 0, 'category'],
     ],
     [
       'a preference change without its items',
@@ -449,7 +449,7 @@ describe('toWebhookEvents', () => {
   it('still dispatches the messages of a change whose metadata or contacts are invalid', () => {
     const payload = body('messages', {
       metadata: { phone_number_id: 1 },
-      contacts: [{ profile: {} }],
+      contacts: [{ wa_id: 15550001111 }],
       messages: [
         { from: USER, id: 'wamid.a', timestamp: ITEM_TIME, type: 'text', text: { body: 'a' } },
       ],

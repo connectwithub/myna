@@ -174,6 +174,15 @@ describe('dedupe keys', () => {
     );
   });
 
+  it('key a preference change by the business-scoped user id when the wa_id is absent', () => {
+    expect(
+      userPreferenceKey(undefined, 'marketing_messages', 'stop', 1790000000, 'US.4821093716'),
+    ).toBe('user.preference:US.4821093716:marketing_messages:stop:1790000000');
+    expect(
+      userPreferenceKey('15550001111', 'marketing_messages', 'stop', 1790000000, 'US.4821093716'),
+    ).toBe('user.preference:15550001111:marketing_messages:stop:1790000000');
+  });
+
   it('leave an absent part empty', () => {
     expect(templateStatusKey('4', 'APPROVED', undefined)).toBe('template.status:4:APPROVED:');
     expect(phoneNumberNameKey('2', undefined, 'PENDING', undefined)).toBe(

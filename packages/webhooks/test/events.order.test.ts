@@ -148,8 +148,8 @@ describe('invalid items', () => {
     expect(issues.map((issue) => issue.path)).toEqual([[...at, 'messages', 0, 'text']]);
   });
 
-  it('reports a status without a recipient and an error without a code, each at its path', () => {
-    const { recipient_id: _recipient, ...brokenStatus } = status('wamid.s1', 'sent');
+  it('reports a status without a timestamp and an error without a code, each at its path', () => {
+    const { timestamp: _timestamp, ...brokenStatus } = status('wamid.s1', 'sent');
     const body = payload([
       messagesChange({
         statuses: [brokenStatus, status('wamid.s2', 'read')],
@@ -159,7 +159,7 @@ describe('invalid items', () => {
     const { events, issues } = toWebhookEvents(body);
     expect(events.map((event) => event.name)).toEqual(['status.read', 'platform.error']);
     expect(issues.map((issue) => issue.path)).toEqual([
-      [...at, 'statuses', 0, 'recipient_id'],
+      [...at, 'statuses', 0, 'timestamp'],
       [...at, 'errors', 0, 'code'],
     ]);
   });

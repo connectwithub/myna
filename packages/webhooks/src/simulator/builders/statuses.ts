@@ -7,6 +7,7 @@ import {
   itemTimestamp,
   messagesValue,
   optional,
+  sampleUserId,
 } from './context.js';
 import { webhookError } from './errors.js';
 
@@ -31,6 +32,8 @@ export const SERVICE_PRICING: Pricing = {
  * One status of an outbound message in a `messages` change. `pricing` is set
  * when the input gives one, or when `priced` and the input does not say `null`.
  * Like Graph API v24.0 and later, it carries no `conversation` unless asked.
+ * With `recipientId: null` the recipient is named by the business-scoped user id
+ * alone, as Meta does when it cannot share the recipient's phone number.
  */
 function status(
   context: BuildContext,
@@ -41,11 +44,15 @@ function status(
 ): WebhookPayload {
   const pricing =
     input.pricing === null ? undefined : (input.pricing ?? (priced ? SERVICE_PRICING : undefined));
+  const recipientId = input.recipientId === null ? undefined : (input.recipientId ?? context.user);
+  const recipientUserId =
+    input.recipientUserId ?? (input.recipientId === null ? sampleUserId(context.user) : undefined);
   const update = {
     id: input.messageId ?? context.nextMessageId(),
     status: value,
     timestamp: itemTimestamp(input.timestamp, context),
-    recipient_id: input.recipientId ?? context.user,
+    ...optional('recipient_id', recipientId),
+    ...optional('recipient_user_id', recipientUserId),
     ...optional('biz_opaque_callback_data', input.callbackData),
     ...optional('conversation', input.conversation),
     ...optional('pricing', pricing),
