@@ -13,7 +13,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:live": "MYNA_LIVE=1 vitest run --project live",
-    "typecheck": "pnpm -r --filter './packages/*' typecheck",
+    "typecheck": "pnpm -r --filter './packages/*' --filter './examples/*' typecheck",
     "lint": "biome check .",
     "format": "biome format --write .",
     "docs:api": "typedoc",

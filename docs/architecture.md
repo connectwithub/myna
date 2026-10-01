@@ -53,13 +53,15 @@ Heavy work belongs on a queue behind the handler; the router answers fast so Met
 
 **Status lifecycle.** `sent → delivered → read`, with `failed` and `deleted` as terminal states. Webhooks arrive out of order and more than once, so status updates go through a forward-only reducer: a late `sent` never overwrites `read`.
 
-**Campaigns.** An audience is an async iterator with a `count()`. A run is claimed atomically and stamped with a `runAttempt` that only goes up. Recipients are enqueued in batches with deterministic job ids. Each send:
+**Campaigns.** An audience is an async iterable with a `count()`. A run is claimed with one conditional write and stamped with a `runAttempt` that only goes up; a resume starts a new `pass` inside the attempt and reaches only recipients without a terminal outcome. Recipients become one BullMQ job each, added in batches with deterministic ids and a cap on outstanding work. Each send:
 
-1. takes a token from the per-number bucket
-2. calls the client
-3. classifies any error into retry, fail-recipient, halt-run or pause-for-limit
+1. reads the run state; a halt, pause or cancel stops it before anything is sent
+2. moves the recipient to `sending` with one conditional write
+3. takes a token from the phone number's bucket (and the tenant's, when configured)
+4. calls the client with retries off
+5. classifies the outcome: retry, fail recipient, halt run, pause for a limit, or delivery unknown
 
-Status webhooks feed progress counters through the same reducer.
+A send whose outcome is uncertain leaves the recipient `unknown` and is never resent; every send carries callback data, so a later status webhook settles it. State lives in Redis (run with `noeviction`) or in memory for tests. The Redis token bucket fails closed to an in-process bucket when Redis is unreachable. Status webhooks feed progress counters through the same forward-only reducer.
 
 ## Error model
 

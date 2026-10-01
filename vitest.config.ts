@@ -6,6 +6,8 @@ const cloudApiSource = (path: string) =>
   fileURLToPath(new URL(`./packages/cloud-api/src/${path}`, import.meta.url));
 
 /** A path inside the webhooks sources, likewise. */
+const campaignsSource = (p: string) =>
+  fileURLToPath(new URL(`./packages/campaigns/src/${p}`, import.meta.url));
 const webhooksSource = (path: string) =>
   fileURLToPath(new URL(`./packages/webhooks/src/${path}`, import.meta.url));
 
@@ -19,6 +21,7 @@ export default defineConfig({
         replacement: webhooksSource('simulator/index.ts'),
       },
       { find: /^@mynakit\/webhooks$/, replacement: webhooksSource('index.ts') },
+      { find: /^@mynakit\/campaigns$/, replacement: campaignsSource('index.ts') },
     ],
   },
   test: {
@@ -26,14 +29,14 @@ export default defineConfig({
       {
         test: {
           name: 'unit',
-          include: ['packages/*/test/**/*.test.ts'],
+          include: ['packages/*/test/**/*.test.ts', 'examples/*/test/**/*.test.ts'],
           exclude: ['**/*.live.test.ts'],
         },
       },
       {
         test: {
           name: 'live',
-          include: ['packages/*/test/**/*.live.test.ts'],
+          include: ['packages/*/test/**/*.live.test.ts', 'examples/*/test/**/*.live.test.ts'],
         },
       },
     ],
