@@ -16,7 +16,7 @@
     "typecheck": "pnpm -r --filter './packages/*' typecheck",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "docs": "typedoc",
+    "docs:api": "typedoc",
     "changeset": "changeset",
     "release": "pnpm build && changeset publish"
   },

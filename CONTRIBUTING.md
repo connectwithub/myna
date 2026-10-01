@@ -19,7 +19,7 @@ pnpm test
 | `pnpm typecheck` | `tsc --noEmit` in every package |
 | `pnpm build` | Build every package |
 | `pnpm test:live` | Tests against a real test number; see below |
-| `pnpm docs` | API reference into `docs/api/` |
+| `pnpm docs:api` | API reference into `docs/api/` |
 
 ## Rules of the road
 
