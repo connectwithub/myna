@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { CloudApiClient } from '../src/index.js';
 import {
@@ -8,9 +8,8 @@ import {
   DEFAULT_BUSINESS_PROFILE_FIELDS,
   DEFAULT_PHONE_NUMBER_FIELDS,
   PhoneNumberInfoSchema,
-  type UpdateBusinessProfileInput,
 } from '../src/schemas/phone-number.js';
-import { type FakeGraphApi, startFakeGraphApi } from '../src/testing/index.js';
+import { startFakeGraphApi } from '../src/testing/index.js';
 import { FIXTURES_DIR, type LoadedFixture, loadFixtures } from './support/fixtures.js';
 
 // Responses recorded from a real number (see phone-number.live.test.ts) must parse
@@ -24,7 +23,7 @@ const SCHEMAS: Record<string, z.ZodType> = {
   BusinessProfileResponseSchema,
 };
 
-/** Values the fake is given so that its profile holds the same fields as a recorded one. */
+/** Values the fake's profile is seeded with, for the fields a recorded profile holds. */
 const PROFILE_SEED: Record<string, unknown> = {
   about: 'About',
   address: '1 Example Way, Sampletown',
@@ -32,62 +31,54 @@ const PROFILE_SEED: Record<string, unknown> = {
   email: 'hello@example.com',
   vertical: 'OTHER',
   websites: ['https://example.com'],
-  // Read-only on Meta. The fake keeps any field it is given, so it can answer with one.
   profile_picture_url: 'https://example.com/picture.jpg',
 };
 
 const keysOf = (value: unknown): string[] =>
   typeof value === 'object' && value !== null ? Object.keys(value).sort() : [];
 
-describe('recorded phone number responses', () => {
-  let graph: FakeGraphApi;
-  let wa: CloudApiClient;
+/** A profile seed with a value for each field the recorded body's profile holds. */
+function profileSeedFor(body: unknown): Record<string, unknown> {
+  const recorded = (body as { data?: unknown[] }).data?.[0];
+  return Object.fromEntries(
+    keysOf(recorded)
+      .filter((key) => key in PROFILE_SEED)
+      .map((key) => [key, PROFILE_SEED[key]]),
+  );
+}
 
-  beforeAll(async () => {
-    graph = await startFakeGraphApi();
-  });
-  afterAll(() => graph.close());
-  beforeEach(() => {
-    graph.reset();
-    wa = new CloudApiClient({
+/** The field list each recorded read was made with, by method and endpoint. */
+const DRIFT_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  'GET /{phone-number-id}': DEFAULT_PHONE_NUMBER_FIELDS,
+  'GET /{phone-number-id}/whatsapp_business_profile': DEFAULT_BUSINESS_PROFILE_FIELDS,
+};
+
+/** The call a fixture was recorded from, made against a fake seeded to match it. */
+async function fakeAnswer(fixture: LoadedFixture, schema: z.ZodType): Promise<unknown> {
+  const { method, endpoint } = fixture.meta;
+  const graph = await startFakeGraphApi({ businessProfile: profileSeedFor(fixture.body) });
+  try {
+    const wa = new CloudApiClient({
       accessToken: graph.accessToken,
       phoneNumberId: graph.phoneNumberId,
       baseUrl: graph.baseUrl,
       retry: false,
     });
-  });
-
-  /** The call a fixture was recorded from, made against the fake, with the schema's output. */
-  async function fakeAnswer(fixture: LoadedFixture, schema: z.ZodType): Promise<unknown> {
-    const { method, endpoint } = fixture.meta;
-    if (method === 'GET' && endpoint === '/{phone-number-id}') {
-      return wa.transport.request({
-        method,
-        path: `/${graph.phoneNumberId}`,
-        query: { fields: DEFAULT_PHONE_NUMBER_FIELDS.join(',') },
-        schema,
-        idempotent: true,
-      });
-    }
-    if (method === 'GET' && endpoint === '/{phone-number-id}/whatsapp_business_profile') {
-      const recorded = (fixture.body as { data?: unknown[] }).data?.[0];
-      const seed = Object.fromEntries(
-        keysOf(recorded)
-          .filter((key) => key in PROFILE_SEED)
-          .map((key) => [key, PROFILE_SEED[key]]),
-      );
-      await wa.businessProfile.update(seed as UpdateBusinessProfileInput);
-      return wa.transport.request({
-        method,
-        path: `/${graph.phoneNumberId}/whatsapp_business_profile`,
-        query: { fields: DEFAULT_BUSINESS_PROFILE_FIELDS.join(',') },
-        schema,
-        idempotent: true,
-      });
-    }
-    throw new Error(`No drift check for ${method} ${endpoint}`);
+    const fields = DRIFT_FIELDS[`${method} ${endpoint}`];
+    if (!fields) throw new Error(`No drift check for ${method} ${endpoint}`);
+    return await wa.transport.request({
+      method,
+      path: endpoint.replace('{phone-number-id}', graph.phoneNumberId),
+      query: { fields: fields.join(',') },
+      schema,
+      idempotent: true,
+    });
+  } finally {
+    await graph.close();
   }
+}
 
+describe('recorded phone number responses', () => {
   it('loads every fixture under test/fixtures/phone-number', () => {
     for (const fixture of fixtures) {
       expect(fixture.file).toMatch(/\.json$/);

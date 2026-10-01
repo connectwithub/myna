@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { CloudApiClient } from '../src/index.js';
 import {
   type FakeGraphApi,
   type FakeStoredTemplate,
@@ -173,6 +174,65 @@ describe('startFakeGraphApi options', () => {
         accessToken: 'other-token',
         phoneNumberId: '111',
         businessAccountId: '222',
+      });
+    } finally {
+      await graph.close();
+    }
+  });
+
+  it('answers phone number and profile reads from the seeds, and shows the live records', async () => {
+    const graph = await startFakeGraphApi({
+      phoneNumber: { quality_rating: 'RED', status: 'CONNECTED' },
+      businessProfile: { about: 'Seeded about', websites: ['https://example.com'] },
+    });
+    try {
+      const wa = new CloudApiClient({
+        accessToken: graph.accessToken,
+        phoneNumberId: graph.phoneNumberId,
+        baseUrl: graph.baseUrl,
+      });
+      expect(await wa.phoneNumber.get({ fields: ['quality_rating', 'status'] })).toEqual({
+        id: graph.phoneNumberId,
+        quality_rating: 'RED',
+        status: 'CONNECTED',
+      });
+      expect(await wa.businessProfile.get({ fields: ['about', 'websites', 'vertical'] })).toEqual({
+        messaging_product: 'whatsapp',
+        about: 'Seeded about',
+        websites: ['https://example.com'],
+        vertical: 'OTHER',
+      });
+      expect(graph.phoneNumber).toMatchObject({ quality_rating: 'RED' });
+
+      await wa.businessProfile.update({ about: 'Changed' });
+      expect(graph.businessProfile).toMatchObject({
+        about: 'Changed',
+        websites: ['https://example.com'],
+      });
+
+      graph.reset();
+      expect(graph.businessProfile).toMatchObject({ about: 'Seeded about' });
+    } finally {
+      await graph.close();
+    }
+  });
+
+  it('starts with the default phone number and profile records without seeds', async () => {
+    const graph = await startFakeGraphApi();
+    try {
+      expect(graph.phoneNumber).toEqual({
+        id: '100000000000001',
+        display_phone_number: '+1 555-000-0000',
+        verified_name: 'Myna Test',
+        quality_rating: 'GREEN',
+        code_verification_status: 'NOT_VERIFIED',
+        throughput: { level: 'STANDARD' },
+        whatsapp_business_manager_messaging_limit: 'TIER_250',
+      });
+      expect(graph.businessProfile).toEqual({
+        messaging_product: 'whatsapp',
+        about: 'Myna test number',
+        vertical: 'OTHER',
       });
     } finally {
       await graph.close();

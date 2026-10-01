@@ -29,8 +29,7 @@
  * failure and checked the token.
  *
  * **State** holds one phone number and one business account. `reset()` empties
- * every store and restores the seeded templates and the default phone number and
- * business profile records.
+ * every store and restores the seeded templates, phone number and business profile.
  */
 import { randomBytes } from 'node:crypto';
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
@@ -57,23 +56,29 @@ export const FAKE_ID_BASES = {
 export interface AcceptedMessage {
   /** The `wamid` the fake assigned, or for a read receipt the `message_id` it marks as read. */
   id: string;
+  /** The phone number the request was made on. */
   phoneNumberId: string;
   /** The request body after validation. */
   payload: unknown;
+  /** When the fake accepted it. */
   acceptedAt: Date;
 }
 
 /** A file uploaded to the fake. Records are live: a test may change one to simulate corruption. */
 export interface FakeStoredMedia {
+  /** The media id the upload returned. */
   id: string;
   /** The phone number the media was uploaded on. A media id belongs to that number only. */
   phoneNumberId: string;
+  /** The MIME type the upload declared. */
   mimeType: string;
+  /** The uploaded file. */
   bytes: Uint8Array;
   /** The hash the fake reports for `bytes`. */
   sha256: string;
   /** File name from the upload form, when it had one. */
   filename: string | undefined;
+  /** When the fake received the upload. */
   uploadedAt: Date;
 }
 
@@ -82,12 +87,19 @@ export interface FakeStoredMedia {
  * unknown fields included, so reads and edits can be checked field for field.
  */
 export interface FakeStoredTemplate {
+  /** The template id. */
   id: string;
+  /** The template name, shared by its languages. */
   name: string;
+  /** Language and locale code, e.g. `en_US`. */
   language: string;
+  /** Review status, e.g. `APPROVED` or `PENDING`. */
   status: string;
+  /** `UTILITY`, `MARKETING` or `AUTHENTICATION`. */
   category: string;
+  /** Components in Meta's format, e.g. `{ type: 'BODY', text: 'Hi {{1}}' }`. */
   components: Array<Record<string, unknown>>;
+  /** Any other field, returned as stored. */
   [field: string]: unknown;
 }
 
@@ -131,6 +143,10 @@ export interface FakeStateConfig {
   allowedRecipients: ReadonlyArray<string> | undefined;
   /** Seed; copied, so later changes to these objects do not reach the fake. */
   templates: ReadonlyArray<FakeStoredTemplate>;
+  /** Fields merged over the default phone number record. Copied, like `templates`. */
+  phoneNumber: Readonly<Record<string, unknown>>;
+  /** Fields merged over the default business profile. Copied, like `templates`. */
+  businessProfile: Readonly<Record<string, unknown>>;
   templatePageSize: number;
   strictTemplates: boolean;
 }
@@ -182,6 +198,17 @@ export const OBJECT_PARAMS: Readonly<Record<string, (id: string, state: FakeStat
 /** Build the state for one fake, plus the function that restores it for `reset()`. */
 export function createFakeState(config: FakeStateConfig): { state: FakeState; reset: () => void } {
   const seed = config.templates.map((t) => structuredClone(t));
+  const phoneNumberSeed = structuredClone(config.phoneNumber);
+  const businessProfileSeed = structuredClone(config.businessProfile);
+  const phoneNumber = (): Record<string, unknown> => ({
+    ...defaultPhoneNumber(config.phoneNumberId),
+    ...structuredClone(phoneNumberSeed),
+    id: config.phoneNumberId,
+  });
+  const businessProfile = (): Record<string, unknown> => ({
+    ...defaultBusinessProfile(),
+    ...structuredClone(businessProfileSeed),
+  });
   const issued: Record<keyof typeof FAKE_ID_BASES, number> = { media: 0, template: 0 };
 
   const state: FakeState = {
@@ -196,8 +223,8 @@ export function createFakeState(config: FakeStateConfig): { state: FakeState; re
     readReceipts: [],
     media: new Map(),
     templates: seed.map((t) => structuredClone(t)),
-    phoneNumber: defaultPhoneNumber(config.phoneNumberId),
-    businessProfile: defaultBusinessProfile(),
+    phoneNumber: phoneNumber(),
+    businessProfile: businessProfile(),
     newObjectId(kind) {
       for (;;) {
         issued[kind] += 1;
@@ -214,8 +241,8 @@ export function createFakeState(config: FakeStateConfig): { state: FakeState; re
     state.readReceipts.length = 0;
     state.media.clear();
     state.templates.splice(0, state.templates.length, ...seed.map((t) => structuredClone(t)));
-    state.phoneNumber = defaultPhoneNumber(config.phoneNumberId);
-    state.businessProfile = defaultBusinessProfile();
+    state.phoneNumber = phoneNumber();
+    state.businessProfile = businessProfile();
     issued.media = 0;
     issued.template = 0;
   };

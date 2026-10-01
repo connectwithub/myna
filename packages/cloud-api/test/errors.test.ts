@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   AuthError,
   classifyMetaError,
   isKnownMetaErrorCode,
   MetaApiError,
+  type MetaErrorBody,
+  type MetaErrorResponse,
+  MetaErrorResponseSchema,
   NetworkError,
   PermanentError,
   RateLimitError,
@@ -117,6 +120,64 @@ describe('MetaApiError.from', () => {
       body,
     });
     expect(error.message).toBe('Invalid parameter (Meta error 100/33)');
+  });
+
+  it("uses the body's is_transient hint for a code Meta's table does not name", () => {
+    const body = { message: 'x', code: 999999, is_transient: true };
+    expect(MetaApiError.from({ code: 999999, message: 'x', httpStatus: 400, body })).toBeInstanceOf(
+      TransientError,
+    );
+    const odd = { ...body, is_transient: 'yes' };
+    expect(
+      MetaApiError.from({ code: 999999, message: 'x', httpStatus: 400, body: odd }),
+    ).toBeInstanceOf(PermanentError);
+  });
+});
+
+describe('MetaErrorResponseSchema', () => {
+  const full = {
+    error: {
+      message: '(#131030) Recipient phone number not in allowed list',
+      type: 'OAuthException',
+      code: 131030,
+      error_subcode: 2494010,
+      error_data: { messaging_product: 'whatsapp', details: 'Add the number to the list' },
+      error_user_title: 'Not allowed',
+      error_user_msg: 'Add the recipient first',
+      fbtrace_id: 'AbCdEf',
+    },
+  };
+
+  it('parses an error body with every documented field', () => {
+    expect(MetaErrorResponseSchema.parse(full)).toEqual(full);
+  });
+
+  it('needs only the message and the code', () => {
+    const minimal = { error: { message: 'Invalid OAuth access token', code: 190 } };
+    expect(MetaErrorResponseSchema.parse(minimal)).toEqual(minimal);
+  });
+
+  it('keeps fields it does not name, at both levels', () => {
+    const body = {
+      error: { ...full.error, is_transient: false, error_data: { details: 'x', blame: 'to' } },
+      extra: 1,
+    };
+    expect(MetaErrorResponseSchema.parse(body)).toEqual(body);
+  });
+
+  it.each([
+    ['an error that is a string', { error: 'Something went wrong' }],
+    ['an error without a code', { error: { message: 'x' } }],
+    ['an error without a message', { error: { code: 100 } }],
+    ['a code that is a string', { error: { message: 'x', code: '100' } }],
+    ['no error at all', { message: 'x', code: 100 }],
+    ['an HTML page', '<html>Bad gateway</html>'],
+  ])('rejects %s', (_label, body) => {
+    expect(MetaErrorResponseSchema.safeParse(body).success).toBe(false);
+  });
+
+  it('types MetaErrorBody as its error object', () => {
+    expectTypeOf<MetaErrorBody>().toEqualTypeOf<MetaErrorResponse['error']>();
   });
 });
 

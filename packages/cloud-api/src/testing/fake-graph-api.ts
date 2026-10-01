@@ -17,6 +17,7 @@ import {
   sendUnsupported,
 } from './state.js';
 
+/** How to start the fake: its ids and token, its seeded state and its rules. */
 export interface FakeGraphApiOptions {
   /** Token the fake accepts. Default `"test-access-token"`. */
   accessToken?: string;
@@ -31,6 +32,24 @@ export interface FakeGraphApiOptions {
   allowedRecipients?: ReadonlyArray<string>;
   /** Templates the business account starts with (and returns to on `reset()`), in list order. */
   templates?: ReadonlyArray<FakeStoredTemplate>;
+  /**
+   * Fields of the phone number record, in Meta's field names, merged over the
+   * defaults: `display_phone_number` `+1 555-000-0000`, `verified_name`
+   * `Myna Test`, `quality_rating` `GREEN`, `code_verification_status`
+   * `NOT_VERIFIED`, `throughput` `{ level: 'STANDARD' }` and
+   * `whatsapp_business_manager_messaging_limit` `TIER_250`. `id` is always
+   * `phoneNumberId`. `GET /{phone-number-id}` answers from this record, and
+   * `reset()` returns to it.
+   */
+  phoneNumber?: Record<string, unknown>;
+  /**
+   * Fields of the business profile, in Meta's field names, merged over the
+   * defaults (`messaging_product` `whatsapp`, `about` `Myna test number`,
+   * `vertical` `OTHER`). Read-only fields such as `profile_picture_url` can be
+   * seeded here. Profile reads answer from this record, updates change it, and
+   * `reset()` returns to it.
+   */
+  businessProfile?: Record<string, unknown>;
   /** Page size of a template list request that sends no `limit`. Default 25. */
   templatePageSize?: number;
   /**
@@ -44,36 +63,59 @@ export interface FakeGraphApiOptions {
 
 /** A queued failure for the next request. */
 export type FakeFailure =
+  /** Meta's error envelope with this code. */
   | {
+      /** Answer with a Meta error. */
       kind: 'meta-error';
+      /** HTTP status, e.g. `400` or `429`. */
       status: number;
+      /** Meta's error code, e.g. `130429`. */
       code: number;
+      /** `error_subcode`, when the error has one. */
       subcode?: number;
+      /** The message. Default `(#code) Simulated error`. */
       message?: string;
+      /** `error_data.details`, when given. */
       details?: string;
+      /** Send a `Retry-After` header with this many seconds. */
       retryAfterSeconds?: number;
     }
   /** A non-JSON error page, as a load balancer would return. */
-  | { kind: 'gateway-error'; status: number }
+  | {
+      /** Answer with an HTML error page. */
+      kind: 'gateway-error';
+      /** HTTP status, e.g. `502`. */
+      status: number;
+    }
   /** Close the socket without answering. */
-  | { kind: 'drop-connection' };
+  | {
+      /** Close the connection. */
+      kind: 'drop-connection';
+    };
 
+/** One request the fake received, as {@link FakeGraphApi.requests} logs it. */
 export interface RecordedRequest {
+  /** HTTP method, e.g. `POST`. */
   method: string;
   /** Path without the query string. */
   path: string;
   /** Query parameters; the last value wins when a name repeats. */
   query: Record<string, string>;
+  /** Request headers, names in lower case. */
   headers: IncomingMessage['headers'];
   /** Parsed JSON, a `FormData` for multipart uploads, other bodies as text, `undefined` when empty. */
   body: unknown;
 }
 
+/** A running fake Graph API, from {@link startFakeGraphApi}. */
 export interface FakeGraphApi {
   /** Pass as `baseUrl` to the client. */
   readonly baseUrl: string;
+  /** The token the fake accepts. */
   readonly accessToken: string;
+  /** The phone-number id the fake owns. */
   readonly phoneNumberId: string;
+  /** The business account id the fake owns. */
   readonly businessAccountId: string;
   /** Every request received, in order. */
   readonly requests: ReadonlyArray<RecordedRequest>;
@@ -85,13 +127,19 @@ export interface FakeGraphApi {
   readonly media: ReadonlyMap<string, FakeStoredMedia>;
   /** The business account's templates, in list order. */
   readonly templates: ReadonlyArray<FakeStoredTemplate>;
+  /** The phone number record as it is now, in Meta's field names. */
+  readonly phoneNumber: Readonly<Record<string, unknown>>;
+  /** The business profile as it is now, updates included, in Meta's field names. */
+  readonly businessProfile: Readonly<Record<string, unknown>>;
   /** Fail the next request (queued; one failure per request). */
   failNext(failure: FakeFailure): void;
   /**
    * Clear recorded requests, accepted sends, read receipts, uploaded media and
-   * queued failures, and restore the seeded templates.
+   * queued failures, and restore the seeded templates, phone number and
+   * business profile.
    */
   reset(): void;
+  /** Stop the server and drop open connections. */
   close(): Promise<void>;
 }
 
@@ -132,6 +180,8 @@ export async function startFakeGraphApi(options: FakeGraphApiOptions = {}): Prom
     businessAccountId: options.businessAccountId ?? FAKE_DEFAULTS.businessAccountId,
     allowedRecipients: options.allowedRecipients?.map(normalisePhone),
     templates: options.templates ?? [],
+    phoneNumber: options.phoneNumber ?? {},
+    businessProfile: options.businessProfile ?? {},
     templatePageSize,
     strictTemplates: options.strictTemplates ?? false,
   });
@@ -186,6 +236,12 @@ export async function startFakeGraphApi(options: FakeGraphApiOptions = {}): Prom
     readReceipts: state.readReceipts,
     media: state.media,
     templates: state.templates,
+    get phoneNumber() {
+      return state.phoneNumber;
+    },
+    get businessProfile() {
+      return state.businessProfile;
+    },
     failNext: (failure) => {
       failures.push(failure);
     },

@@ -25,11 +25,16 @@ const MB = 1024 * KB;
  *   the larger cap.
  */
 export const MEDIA_TYPES = {
+  /** Audio and voice messages. */
   audio: {
+    /** Accepted MIME types. */
     mimeTypes: ['audio/aac', 'audio/amr', 'audio/mpeg', 'audio/mp4', 'audio/ogg'],
+    /** 16 MB. */
     maxBytes: 16 * MB,
   },
+  /** Document messages. */
   document: {
+    /** Accepted MIME types. */
     mimeTypes: [
       'text/plain',
       'application/vnd.ms-excel',
@@ -40,18 +45,28 @@ export const MEDIA_TYPES = {
       'application/vnd.openxmlformats-officedocument.presentationml.presentation',
       'application/pdf',
     ],
+    /** 100 MB. */
     maxBytes: 100 * MB,
   },
+  /** Image messages. */
   image: {
+    /** Accepted MIME types. */
     mimeTypes: ['image/jpeg', 'image/png'],
+    /** 5 MB. */
     maxBytes: 5 * MB,
   },
+  /** Sticker messages. */
   sticker: {
+    /** Accepted MIME types. */
     mimeTypes: ['image/webp'],
+    /** 500 KB, the cap for an animated sticker. */
     maxBytes: 500 * KB,
   },
+  /** Video messages. */
   video: {
+    /** Accepted MIME types. */
     mimeTypes: ['video/3gpp', 'video/mp4'],
+    /** 16 MB. */
     maxBytes: 16 * MB,
   },
 } as const satisfies Record<string, { mimeTypes: ReadonlyArray<string>; maxBytes: number }>;
@@ -166,9 +181,11 @@ export const UploadMediaResponseSchema = z.looseObject({
  * to expect. The `url` works for about 5 minutes and only with the access token.
  */
 export const MediaInfoSchema = z.looseObject({
+  /** Always `whatsapp`. */
   messaging_product: z.literal('whatsapp'),
   /** Download URL, valid for about 5 minutes. Fetch it with the access token. */
   url: z.url(),
+  /** The file's MIME type. */
   mime_type: z.string().min(1),
   /** SHA-256 of the file. */
   sha256: z.string().min(1),
@@ -177,8 +194,13 @@ export const MediaInfoSchema = z.looseObject({
    * so either encoding parses.
    */
   file_size: z.union([z.number().int().nonnegative(), z.string().regex(/^\d+$/)]),
+  /** The media id. */
   id: z.string().min(1),
 });
 
-/** What `GET /{media-id}` returns, unknown fields included. */
+/**
+ * What `GET /{media-id}` returns, unknown fields included.
+ *
+ * @useDeclaredType
+ */
 export type MediaInfo = z.output<typeof MediaInfoSchema>;

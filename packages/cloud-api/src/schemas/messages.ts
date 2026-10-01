@@ -17,13 +17,18 @@ export const RecipientSchema = z
 
 /** Quote an earlier message, shown as a reply bubble. */
 export const ReplyContextSchema = z.looseObject({
+  /** Id of the message to quote (`wamid.…`). */
   message_id: z.string().min(1),
 });
 
 const envelope = {
+  /** Always `whatsapp`. */
   messaging_product: z.literal('whatsapp'),
+  /** `individual`, the only recipient type the Cloud API sends to. */
   recipient_type: z.literal('individual').optional(),
+  /** The recipient's phone number in international format, or WhatsApp id. */
   to: RecipientSchema,
+  /** Quote an earlier message, shown as a reply bubble. */
   context: ReplyContextSchema.optional(),
   /** Free-form tag echoed back in status webhooks for this message. */
   biz_opaque_callback_data: z.string().max(LIMITS.callbackData).optional(),
@@ -69,9 +74,13 @@ function openUnion<Key extends string, Known extends Record<string, z.ZodType>>(
 /** A plain text message. */
 export const TextMessageSchema = z.looseObject({
   ...envelope,
+  /** `text`. */
   type: z.literal('text'),
+  /** The message text. */
   text: z.looseObject({
+    /** Up to `LIMITS.textBody` characters. */
     body: z.string().min(1).max(LIMITS.textBody),
+    /** Render a preview for the first URL in the body. */
     preview_url: z.boolean().optional(),
   }),
 });
@@ -97,31 +106,43 @@ const ONE_SOURCE = 'expected exactly one of id or link';
 const MediaObjectSchema = z.looseObject(mediaSource).refine(hasOneSource, ONE_SOURCE);
 
 const CaptionedMediaSchema = z
-  .looseObject({ ...mediaSource, caption: z.string().max(LIMITS.caption).optional() })
+  .looseObject({
+    ...mediaSource,
+    /** Text under the media, up to `LIMITS.caption` characters. */
+    caption: z.string().max(LIMITS.caption).optional(),
+  })
   .refine(hasOneSource, ONE_SOURCE);
 
 /** An image message: JPEG or PNG, with an optional caption. */
 export const ImageMessageSchema = z.looseObject({
   ...envelope,
+  /** `image`. */
   type: z.literal('image'),
+  /** The image, by `id` or `link`. */
   image: CaptionedMediaSchema,
 });
 
 /** A video message, with an optional caption. */
 export const VideoMessageSchema = z.looseObject({
   ...envelope,
+  /** `video`. */
   type: z.literal('video'),
+  /** The video, by `id` or `link`. */
   video: CaptionedMediaSchema,
 });
 
 /** A document message. `filename` sets the name and icon the recipient sees. */
 export const DocumentMessageSchema = z.looseObject({
   ...envelope,
+  /** `document`. */
   type: z.literal('document'),
+  /** The document, by `id` or `link`. */
   document: z
     .looseObject({
       ...mediaSource,
+      /** Text under the document, up to `LIMITS.caption` characters. */
       caption: z.string().max(LIMITS.caption).optional(),
+      /** File name the recipient sees; its extension picks the icon. */
       filename: z.string().min(1).optional(),
     })
     .refine(hasOneSource, ONE_SOURCE),
@@ -130,16 +151,24 @@ export const DocumentMessageSchema = z.looseObject({
 /** An audio message. `voice: true` sends an Ogg/Opus file as a voice message. No caption. */
 export const AudioMessageSchema = z.looseObject({
   ...envelope,
+  /** `audio`. */
   type: z.literal('audio'),
+  /** The audio, by `id` or `link`. */
   audio: z
-    .looseObject({ ...mediaSource, voice: z.boolean().optional() })
+    .looseObject({
+      ...mediaSource,
+      /** Send an Ogg/Opus file as a voice message. */
+      voice: z.boolean().optional(),
+    })
     .refine(hasOneSource, ONE_SOURCE),
 });
 
 /** A sticker message: a WebP image. No caption. */
 export const StickerMessageSchema = z.looseObject({
   ...envelope,
+  /** `sticker`. */
   type: z.literal('sticker'),
+  /** The sticker, by `id` or `link`. */
   sticker: MediaObjectSchema,
 });
 
@@ -161,16 +190,22 @@ function coordinate(limit: number, label: string) {
 }
 
 const LocationObjectSchema = z.looseObject({
+  /** Decimal degrees, -90 to 90. */
   latitude: coordinate(90, 'a latitude'),
+  /** Decimal degrees, -180 to 180. */
   longitude: coordinate(180, 'a longitude'),
+  /** Name of the place. */
   name: z.string().optional(),
+  /** Address of the place. */
   address: z.string().optional(),
 });
 
 /** A location pin. */
 export const LocationMessageSchema = z.looseObject({
   ...envelope,
+  /** `location`. */
   type: z.literal('location'),
+  /** The place. */
   location: LocationObjectSchema,
 });
 
@@ -179,7 +214,9 @@ export const LocationMessageSchema = z.looseObject({
 // ---------------------------------------------------------------------------
 
 const TemplateTextParameterSchema = z.looseObject({
+  /** `text`. */
   type: z.literal('text'),
+  /** The variable's value. */
   text: z.string().min(1),
   /** Set for a template with named parameters; left out for positional ones. */
   parameter_name: z.string().min(1).optional(),
@@ -187,24 +224,49 @@ const TemplateTextParameterSchema = z.looseObject({
 
 const templateHeaderParameters = {
   text: TemplateTextParameterSchema,
-  image: z.looseObject({ type: z.literal('image'), image: MediaObjectSchema }),
-  video: z.looseObject({ type: z.literal('video'), video: MediaObjectSchema }),
+  image: z.looseObject({
+    /** `image`. */
+    type: z.literal('image'),
+    /** The header image, by `id` or `link`. */
+    image: MediaObjectSchema,
+  }),
+  video: z.looseObject({
+    /** `video`. */
+    type: z.literal('video'),
+    /** The header video, by `id` or `link`. */
+    video: MediaObjectSchema,
+  }),
   document: z.looseObject({
+    /** `document`. */
     type: z.literal('document'),
+    /** The header document, by `id` or `link`. */
     document: z
-      .looseObject({ ...mediaSource, filename: z.string().min(1).optional() })
+      .looseObject({
+        ...mediaSource,
+        /** File name the recipient sees. */
+        filename: z.string().min(1).optional(),
+      })
       .refine(hasOneSource, ONE_SOURCE),
   }),
-  location: z.looseObject({ type: z.literal('location'), location: LocationObjectSchema }),
+  location: z.looseObject({
+    /** `location`. */
+    type: z.literal('location'),
+    /** The header location. */
+    location: LocationObjectSchema,
+  }),
 };
 
 const TemplateHeaderComponentSchema = z.looseObject({
+  /** `header`. */
   type: z.literal('header'),
+  /** The header's one value: text, media or a location. */
   parameters: z.array(openUnion('type', templateHeaderParameters)).min(1),
 });
 
 const TemplateBodyComponentSchema = z.looseObject({
+  /** `body`. */
   type: z.literal('body'),
+  /** The body variables' values, in order for a positional template. */
   parameters: z
     .array(openUnion('type', { text: TemplateTextParameterSchema }))
     .min(1)
@@ -219,35 +281,67 @@ const ButtonIndexSchema = z.union([z.number().int().min(0), z.string().regex(/^\
 
 const templateButtons = {
   quick_reply: z.looseObject({
+    /** `button`. */
     type: z.literal('button'),
+    /** `quick_reply`. */
     sub_type: z.literal('quick_reply'),
+    /** Position among the template's buttons, from 0. */
     index: ButtonIndexSchema,
-    parameters: z
-      .array(z.looseObject({ type: z.literal('payload'), payload: z.string().min(1) }))
-      .min(1),
-  }),
-  url: z.looseObject({
-    type: z.literal('button'),
-    sub_type: z.literal('url'),
-    index: ButtonIndexSchema,
-    parameters: z.array(TemplateTextParameterSchema).min(1),
-  }),
-  copy_code: z.looseObject({
-    type: z.literal('button'),
-    sub_type: z.literal('copy_code'),
-    index: ButtonIndexSchema,
-    parameters: z
-      .array(z.looseObject({ type: z.literal('coupon_code'), coupon_code: z.string().min(1) }))
-      .min(1),
-  }),
-  flow: z.looseObject({
-    type: z.literal('button'),
-    sub_type: z.literal('flow'),
-    index: ButtonIndexSchema,
+    /** The payload the tap sends back. */
     parameters: z
       .array(
         z.looseObject({
+          /** `payload`. */
+          type: z.literal('payload'),
+          /** Comes back in the webhook when the button is tapped. */
+          payload: z.string().min(1),
+        }),
+      )
+      .min(1),
+  }),
+  url: z.looseObject({
+    /** `button`. */
+    type: z.literal('button'),
+    /** `url`. */
+    sub_type: z.literal('url'),
+    /** Position among the template's buttons, from 0. */
+    index: ButtonIndexSchema,
+    /** The value of the URL's variable. */
+    parameters: z.array(TemplateTextParameterSchema).min(1),
+  }),
+  copy_code: z.looseObject({
+    /** `button`. */
+    type: z.literal('button'),
+    /** `copy_code`. */
+    sub_type: z.literal('copy_code'),
+    /** Position among the template's buttons, from 0. */
+    index: ButtonIndexSchema,
+    /** The code the button copies. */
+    parameters: z
+      .array(
+        z.looseObject({
+          /** `coupon_code`. */
+          type: z.literal('coupon_code'),
+          /** The code. */
+          coupon_code: z.string().min(1),
+        }),
+      )
+      .min(1),
+  }),
+  flow: z.looseObject({
+    /** `button`. */
+    type: z.literal('button'),
+    /** `flow`. */
+    sub_type: z.literal('flow'),
+    /** Position among the template's buttons, from 0. */
+    index: ButtonIndexSchema,
+    /** The flow session's token and first-screen data. */
+    parameters: z
+      .array(
+        z.looseObject({
+          /** `action`. */
           type: z.literal('action'),
+          /** The flow's token and input. */
           action: z.looseObject({
             /** Identifies this flow session in the completion webhook. Meta uses `"unused"` when absent. */
             flow_token: z.string().min(1).optional(),
@@ -273,13 +367,18 @@ const TemplateComponentSchema = openUnion('type', {
  */
 export const TemplateMessageSchema = z.looseObject({
   ...envelope,
+  /** `template`. */
   type: z.literal('template'),
+  /** Which template to send, and the values of its variables. */
   template: z.looseObject({
+    /** Name of an approved template. */
     name: z.string().min(1).max(LIMITS.templateName),
+    /** The translation to send. */
     language: z.looseObject({
       /** Language and locale code of an approved translation, e.g. `en_US`. */
       code: z.string().min(1),
     }),
+    /** Values for the header, body and buttons that take them. */
     components: z
       .array(TemplateComponentSchema)
       .superRefine((components, ctx) => {
@@ -316,39 +415,69 @@ export const TemplateMessageSchema = z.looseObject({
 // ---------------------------------------------------------------------------
 
 const InteractiveTextHeaderSchema = z.looseObject({
+  /** `text`. */
   type: z.literal('text'),
+  /** Header text, up to `LIMITS.interactiveHeaderText` characters. */
   text: z.string().min(1).max(LIMITS.interactiveHeaderText),
 });
 
 /** Header of a reply-buttons, CTA URL or flow message: text, or media by id or link. */
 const InteractiveHeaderSchema = z.discriminatedUnion('type', [
   InteractiveTextHeaderSchema,
-  z.looseObject({ type: z.literal('image'), image: MediaObjectSchema }),
-  z.looseObject({ type: z.literal('video'), video: MediaObjectSchema }),
-  z.looseObject({ type: z.literal('document'), document: MediaObjectSchema }),
+  z.looseObject({
+    /** `image`. */
+    type: z.literal('image'),
+    /** The header image, by `id` or `link`. */
+    image: MediaObjectSchema,
+  }),
+  z.looseObject({
+    /** `video`. */
+    type: z.literal('video'),
+    /** The header video, by `id` or `link`. */
+    video: MediaObjectSchema,
+  }),
+  z.looseObject({
+    /** `document`. */
+    type: z.literal('document'),
+    /** The header document, by `id` or `link`. */
+    document: MediaObjectSchema,
+  }),
 ]);
 
 function interactiveBody(max: number) {
-  return z.looseObject({ text: z.string().min(1).max(max) });
+  return z.looseObject({
+    /** The message text. */
+    text: z.string().min(1).max(max),
+  });
 }
 
 const InteractiveFooterSchema = z.looseObject({
+  /** Footer text, up to `LIMITS.interactiveFooter` characters. */
   text: z.string().min(1).max(LIMITS.interactiveFooter),
 });
 
 const ReplyButtonsSchema = z.looseObject({
+  /** `button`: reply buttons. */
   type: z.literal('button'),
+  /** Optional header: text or media. */
   header: InteractiveHeaderSchema.optional(),
+  /** The message text, up to `LIMITS.interactiveBody` characters. */
   body: interactiveBody(LIMITS.interactiveBody),
+  /** Optional footer. */
   footer: InteractiveFooterSchema.optional(),
+  /** The buttons. */
   action: z.looseObject({
+    /** One to `LIMITS.replyButtons` buttons, with distinct ids and titles. */
     buttons: z
       .array(
         z.looseObject({
+          /** `reply`. */
           type: z.literal('reply'),
+          /** The button's id and label. */
           reply: z.looseObject({
             /** Comes back in the reply webhook when the button is tapped. */
             id: z.string().min(1).max(LIMITS.replyButtonId),
+            /** The button label. */
             title: z.string().min(1).max(LIMITS.replyButtonTitle),
           }),
         }),
@@ -381,25 +510,33 @@ const ReplyButtonsSchema = z.looseObject({
 });
 
 const ListSchema = z.looseObject({
+  /** `list`. */
   type: z.literal('list'),
   /** A list takes a text header only. */
   header: InteractiveTextHeaderSchema.optional(),
+  /** The message text, up to `LIMITS.listBody` characters. */
   body: interactiveBody(LIMITS.listBody),
+  /** Optional footer. */
   footer: InteractiveFooterSchema.optional(),
+  /** The button and the rows it opens. */
   action: z.looseObject({
     /** Label of the button that opens the list. */
     button: z.string().min(1).max(LIMITS.listButtonText),
+    /** Up to `LIMITS.listSections` sections, with `LIMITS.listRows` rows across all of them. */
     sections: z
       .array(
         z.looseObject({
           /** Required when the list has more than one section. */
           title: z.string().min(1).max(LIMITS.listSectionTitle).optional(),
+          /** The section's rows, at least one. */
           rows: z
             .array(
               z.looseObject({
                 /** Comes back in the reply webhook when the row is chosen. */
                 id: z.string().min(1).max(LIMITS.listRowId),
+                /** The row title. */
                 title: z.string().min(1).max(LIMITS.listRowTitle),
+                /** A line under the title. */
                 description: z.string().max(LIMITS.listRowDescription).optional(),
               }),
             )
@@ -442,39 +579,62 @@ const ListSchema = z.looseObject({
 });
 
 const CtaUrlSchema = z.looseObject({
+  /** `cta_url`. */
   type: z.literal('cta_url'),
+  /** Optional header: text or media. */
   header: InteractiveHeaderSchema.optional(),
+  /** The message text, up to `LIMITS.interactiveBody` characters. */
   body: interactiveBody(LIMITS.interactiveBody),
+  /** Optional footer. */
   footer: InteractiveFooterSchema.optional(),
+  /** The button. */
   action: z.looseObject({
+    /** `cta_url`. */
     name: z.literal('cta_url'),
+    /** The button's label and URL. */
     parameters: z.looseObject({
+      /** The button label. */
       display_text: z.string().min(1).max(LIMITS.ctaUrlDisplayText),
+      /** The `https:` URL the button opens. */
       url: HttpsUrlSchema,
     }),
   }),
 });
 
 const FlowSchema = z.looseObject({
+  /** `flow`. */
   type: z.literal('flow'),
+  /** Optional header: text or media. */
   header: InteractiveHeaderSchema.optional(),
-  // Meta documents no cap for a flow message body.
-  body: z.looseObject({ text: z.string().min(1) }),
+  /** The message text. Meta documents no cap for a flow message body. */
+  body: z.looseObject({
+    /** The message text. */
+    text: z.string().min(1),
+  }),
+  /** Optional footer. */
   footer: InteractiveFooterSchema.optional(),
+  /** The flow to open. */
   action: z.looseObject({
+    /** `flow`. */
     name: z.literal('flow'),
+    /** Which flow, how it opens, and its first screen. */
     parameters: z
       .looseObject({
         /** Meta documents `"3"`. */
         flow_message_version: z.string().min(1),
         /** Name the flow by `flow_id` or by `flow_name`, not both. */
         flow_id: z.string().min(1).optional(),
+        /** The flow's name, instead of `flow_id`. */
         flow_name: z.string().min(1).optional(),
         /** Label of the button that opens the flow. */
         flow_cta: z.string().min(1),
+        /** Identifies this flow session in the completion webhook. */
         flow_token: z.string().min(1).optional(),
+        /** `published` (the default) or `draft`, for testing an unpublished flow. */
         mode: z.enum(['draft', 'published']).optional(),
+        /** `navigate` (the default) or `data_exchange`. */
         flow_action: z.enum(['navigate', 'data_exchange']).optional(),
+        /** The first screen and its input, for `navigate`. */
         flow_action_payload: z
           .looseObject({
             /** Id of the first screen. */
@@ -494,7 +654,9 @@ const FlowSchema = z.looseObject({
 /** An interactive message: reply buttons, a list, a CTA URL button or a flow. */
 export const InteractiveMessageSchema = z.looseObject({
   ...envelope,
+  /** `interactive`. */
   type: z.literal('interactive'),
+  /** The interactive content, discriminated on its own `type`. */
   interactive: z.discriminatedUnion('type', [
     ReplyButtonsSchema,
     ListSchema,
@@ -510,9 +672,13 @@ export const InteractiveMessageSchema = z.looseObject({
 /** An emoji reaction to a message the user sent. An empty `emoji` removes the reaction. */
 export const ReactionMessageSchema = z.looseObject({
   ...envelope,
+  /** `reaction`. */
   type: z.literal('reaction'),
+  /** The message reacted to, and the emoji. */
   reaction: z.looseObject({
+    /** Id of the message to react to. */
     message_id: z.string().min(1),
+    /** The emoji, or an empty string to remove the reaction. */
     emoji: z.string(),
   }),
 });
@@ -521,33 +687,64 @@ export const ReactionMessageSchema = z.looseObject({
 // Contacts messages
 // ---------------------------------------------------------------------------
 
-// Contacts messages: at most 257 contacts per message. Kept here until LIMITS carries it.
-const MAX_CONTACTS = 257;
-
 const ContactSchema = z.looseObject({
+  /** The contact's name. */
   name: z.looseObject({
     /** The name the card shows. Required. */
     formatted_name: z.string().min(1),
+    /** First name. */
     first_name: z.string().optional(),
+    /** Last name. */
     last_name: z.string().optional(),
+    /** Middle name. */
     middle_name: z.string().optional(),
+    /** Name prefix, e.g. `Dr.`. */
     prefix: z.string().optional(),
+    /** Name suffix, e.g. `Jr.`. */
     suffix: z.string().optional(),
   }),
+  /** Postal addresses, in Meta's format. */
   addresses: z.array(z.looseObject({})).optional(),
   /** `YYYY-MM-DD`. */
   birthday: z.string().optional(),
-  emails: z.array(z.looseObject({ email: z.string().optional() })).optional(),
+  /** Email addresses. */
+  emails: z
+    .array(
+      z.looseObject({
+        /** The address. */
+        email: z.string().optional(),
+      }),
+    )
+    .optional(),
+  /** Company, department and title, in Meta's format. */
   org: z.looseObject({}).optional(),
-  phones: z.array(z.looseObject({ phone: z.string().optional() })).optional(),
-  urls: z.array(z.looseObject({ url: z.string().optional() })).optional(),
+  /** Phone numbers. */
+  phones: z
+    .array(
+      z.looseObject({
+        /** The number. */
+        phone: z.string().optional(),
+      }),
+    )
+    .optional(),
+  /** Websites. */
+  urls: z
+    .array(
+      z.looseObject({
+        /** The URL. */
+        url: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
 
 /** One or more contact cards. Every field besides `name.formatted_name` passes through as given. */
 export const ContactsMessageSchema = z.looseObject({
   ...envelope,
+  /** `contacts`. */
   type: z.literal('contacts'),
-  contacts: z.array(ContactSchema).min(1).max(MAX_CONTACTS),
+  /** One to `LIMITS.contactsPerMessage` contact cards. */
+  contacts: z.array(ContactSchema).min(1).max(LIMITS.contactsPerMessage),
 });
 
 // ---------------------------------------------------------------------------
@@ -569,25 +766,41 @@ export const OutboundMessageSchema = z.discriminatedUnion('type', [
   ContactsMessageSchema,
 ]);
 
-/** A text message in Meta's wire format. */
+/**
+ * A text message in Meta's wire format.
+ *
+ * @useDeclaredType
+ */
 export type TextMessage = z.input<typeof TextMessageSchema>;
 /** A template message in Meta's wire format. */
 export type TemplateMessage = z.input<typeof TemplateMessageSchema>;
 /** An image message in Meta's wire format. */
 export type ImageMessage = z.input<typeof ImageMessageSchema>;
-/** A video message in Meta's wire format. */
+/**
+ * A video message in Meta's wire format.
+ *
+ * @useDeclaredType
+ */
 export type VideoMessage = z.input<typeof VideoMessageSchema>;
 /** A document message in Meta's wire format. */
 export type DocumentMessage = z.input<typeof DocumentMessageSchema>;
 /** An audio message in Meta's wire format. */
 export type AudioMessage = z.input<typeof AudioMessageSchema>;
-/** A sticker message in Meta's wire format. */
+/**
+ * A sticker message in Meta's wire format.
+ *
+ * @useDeclaredType
+ */
 export type StickerMessage = z.input<typeof StickerMessageSchema>;
 /** An interactive message (reply buttons, list, CTA URL or flow) in Meta's wire format. */
 export type InteractiveMessage = z.input<typeof InteractiveMessageSchema>;
 /** A reaction message in Meta's wire format. */
 export type ReactionMessage = z.input<typeof ReactionMessageSchema>;
-/** A location message in Meta's wire format. */
+/**
+ * A location message in Meta's wire format.
+ *
+ * @useDeclaredType
+ */
 export type LocationMessage = z.input<typeof LocationMessageSchema>;
 /** A contacts message in Meta's wire format. */
 export type ContactsMessage = z.input<typeof ContactsMessageSchema>;
@@ -600,18 +813,24 @@ export type OutboundMessage = z.input<typeof OutboundMessageSchema>;
 
 /** Body of a successful `POST /{phone-number-id}/messages`. */
 export const SendMessageResponseSchema = z.looseObject({
+  /** Always `whatsapp`. */
   messaging_product: z.literal('whatsapp'),
+  /** The recipient as sent and as Meta resolved it. */
   contacts: z
     .array(
       z.looseObject({
+        /** The `to` of the request. */
         input: z.string(),
+        /** The recipient's WhatsApp id. */
         wa_id: z.string(),
       }),
     )
     .optional(),
+  /** The accepted message. */
   messages: z
     .array(
       z.looseObject({
+        /** The message id (`wamid.…`). Status webhooks carry it. */
         id: z.string().min(1),
         /** Present for some message types, e.g. `"accepted"` or `"held_for_quality_assessment"`. */
         message_status: z.string().optional(),
@@ -620,7 +839,11 @@ export const SendMessageResponseSchema = z.looseObject({
     .min(1),
 });
 
-/** A send response as Meta returned it. */
+/**
+ * A send response as Meta returned it.
+ *
+ * @useDeclaredType
+ */
 export type SendMessageResponse = z.output<typeof SendMessageResponseSchema>;
 
 /**
@@ -629,12 +852,24 @@ export type SendMessageResponse = z.output<typeof SendMessageResponseSchema>;
  * until the next message is sent, or for up to 25 seconds.
  */
 export const MarkReadRequestSchema = z.looseObject({
+  /** Always `whatsapp`. */
   messaging_product: z.literal('whatsapp'),
+  /** `read`. */
   status: z.literal('read'),
   /** Id of the received message (`wamid.…`). */
   message_id: z.string().min(1),
-  typing_indicator: z.looseObject({ type: z.literal('text') }).optional(),
+  /** Show "typing…" to the user as well. */
+  typing_indicator: z
+    .looseObject({
+      /** `text`. */
+      type: z.literal('text'),
+    })
+    .optional(),
 });
 
-/** A mark-as-read request in Meta's wire format. */
+/**
+ * A mark-as-read request in Meta's wire format.
+ *
+ * @useDeclaredType
+ */
 export type MarkReadRequest = z.input<typeof MarkReadRequestSchema>;

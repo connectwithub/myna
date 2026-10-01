@@ -24,6 +24,8 @@ function config(overrides: Partial<FakeStateConfig> = {}): FakeStateConfig {
     businessAccountId: FAKE_DEFAULTS.businessAccountId,
     allowedRecipients: undefined,
     templates: [],
+    phoneNumber: {},
+    businessProfile: {},
     templatePageSize: FAKE_DEFAULTS.templatePageSize,
     strictTemplates: false,
     ...overrides,
@@ -150,8 +152,51 @@ describe('createFakeState', () => {
     expect(state.businessProfile).toMatchObject({ messaging_product: 'whatsapp' });
   });
 
+  it('merges phone number and business profile seeds over the defaults', () => {
+    const { state } = createFakeState(
+      config({
+        phoneNumber: { quality_rating: 'YELLOW', status: 'CONNECTED' },
+        businessProfile: { about: 'Seeded', profile_picture_url: 'https://example.com/p.jpg' },
+      }),
+    );
+    expect(state.phoneNumber).toMatchObject({
+      id: FAKE_DEFAULTS.phoneNumberId,
+      verified_name: FAKE_DEFAULTS.verifiedName,
+      quality_rating: 'YELLOW',
+      status: 'CONNECTED',
+    });
+    expect(state.businessProfile).toEqual({
+      messaging_product: 'whatsapp',
+      about: 'Seeded',
+      vertical: 'OTHER',
+      profile_picture_url: 'https://example.com/p.jpg',
+    });
+  });
+
+  it('keeps the phone number id even when the seed names another', () => {
+    const { state } = createFakeState(config({ phoneNumber: { id: '999' } }));
+    expect(state.phoneNumber.id).toBe(FAKE_DEFAULTS.phoneNumberId);
+  });
+
+  it('copies the phone number and profile seeds, so later changes to them do not reach the fake', () => {
+    const seed = { websites: ['https://example.com'] };
+    const { state, reset } = createFakeState(config({ businessProfile: seed }));
+    seed.websites.push('https://example.org');
+    expect(state.businessProfile.websites).toEqual(['https://example.com']);
+
+    (state.businessProfile.websites as string[]).push('https://changed.example');
+    reset();
+    expect(state.businessProfile.websites).toEqual(['https://example.com']);
+  });
+
   it('reset empties every store and restores seeds, defaults and id counters', () => {
-    const { state, reset } = createFakeState(config({ templates: [template('400000000000005')] }));
+    const { state, reset } = createFakeState(
+      config({
+        templates: [template('400000000000005')],
+        phoneNumber: { quality_rating: 'RED' },
+        businessProfile: { about: 'Seeded' },
+      }),
+    );
     state.accepted.push({ id: 'w', phoneNumberId: '1', payload: {}, acceptedAt: new Date() });
     state.readReceipts.push({ id: 'w', phoneNumberId: '1', payload: {}, acceptedAt: new Date() });
     state.media.set(state.newObjectId('media'), {} as never);
@@ -165,8 +210,11 @@ describe('createFakeState', () => {
     expect(state.readReceipts).toEqual([]);
     expect(state.media.size).toBe(0);
     expect(state.templates).toEqual([template('400000000000005')]);
-    expect(state.phoneNumber.id).toBe(FAKE_DEFAULTS.phoneNumberId);
-    expect(state.businessProfile.about).not.toBe('changed');
+    expect(state.phoneNumber).toMatchObject({
+      id: FAKE_DEFAULTS.phoneNumberId,
+      quality_rating: 'RED',
+    });
+    expect(state.businessProfile).toMatchObject({ about: 'Seeded', vertical: 'OTHER' });
     expect(state.newObjectId('media')).toBe('300000000000001');
   });
 });

@@ -17,8 +17,11 @@ export type ErrorCategory =
   | 'transient'
   | 'permanent';
 
+/** What {@link classifyMetaError} decides about a Meta error. */
 export interface Classification {
+  /** The group the error belongs to, which decides what to do next. */
   readonly category: ErrorCategory;
+  /** Whether repeating the same call later could succeed. */
   readonly retryable: boolean;
 }
 

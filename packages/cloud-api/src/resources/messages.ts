@@ -673,7 +673,8 @@ function isList(
 }
 
 function templateButton(button: TemplateButtonInput) {
-  const base = { type: 'button' as const, sub_type: button.type, index: button.index };
+  // Meta's examples send the index as a string; the schema accepts a number too.
+  const base = { type: 'button' as const, sub_type: button.type, index: String(button.index) };
   switch (button.type) {
     case 'quick_reply':
       return { ...base, parameters: [{ type: 'payload' as const, payload: button.payload }] };

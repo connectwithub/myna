@@ -119,4 +119,15 @@ describe('liveVariables', () => {
       liveVariables({ MYNA_LIVE: '1', MYNA_LIVE_TO: '15550001111', MYNA_LIVE_ACCESS_TOKEN: '' }),
     ).toEqual({ MYNA_LIVE_TO: '15550001111' });
   });
+
+  it('leaves out the template name and language, which are not secret', () => {
+    expect(
+      liveVariables({
+        MYNA_LIVE_TO: '15550001111',
+        MYNA_LIVE_UNLISTED_TO: '15550009999',
+        MYNA_LIVE_TEMPLATE_NAME: 'hello_world',
+        MYNA_LIVE_TEMPLATE_LANGUAGE: 'en_US',
+      }),
+    ).toEqual({ MYNA_LIVE_TO: '15550001111', MYNA_LIVE_UNLISTED_TO: '15550009999' });
+  });
 });

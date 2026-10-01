@@ -10,6 +10,8 @@ export interface ScrubSecrets {
   businessAccountId?: string | undefined;
   /** The recipient phone number. */
   to?: string | undefined;
+  /** A recipient outside the test number's allowed list. */
+  unlistedTo?: string | undefined;
 }
 
 /** Something shaped like a Meta access token. */
@@ -29,6 +31,8 @@ export const PLACEHOLDERS = {
   displayPhoneNumber: FAKE_DEFAULTS.displayPhoneNumber,
   verifiedName: FAKE_DEFAULTS.verifiedName,
   fbtraceId: 'scrubbed-fbtrace-id',
+  /** A template header sample: Meta returns it as a signed media URL. */
+  headerHandle: 'https://media.invalid/header-handle',
   phoneNumber: (n: number) => String(15_550_001_110 + n),
   mediaId: (n: number) => String(FAKE_ID_BASES.media + n),
   templateId: (n: number) => String(FAKE_ID_BASES.template + n),
@@ -55,8 +59,8 @@ const MIN_SUBSTRING_LENGTH = 6;
  * Replace every private value in a recorded response with a fixed placeholder:
  * the access token (and anything shaped like one), the phone-number and business
  * account ids, recipient and display phone numbers, media and template ids,
- * `wamid`s, verified and display names, media URLs, paging cursors and links, and
- * `fbtrace_id`. A value found once is also replaced wherever it appears inside
+ * `wamid`s, verified and display names, media URLs, template header samples
+ * (`example.header_handle`), paging cursors and links, and `fbtrace_id`. A value found once is also replaced wherever it appears inside
  * another string, such as an id inside an error message.
  *
  * The same input always gives the same output. The input is not changed.
@@ -82,6 +86,7 @@ export function scrub<T>(value: T, secrets: ScrubSecrets = {}): T {
   };
 
   if (secrets.to) addPhone(secrets.to);
+  if (secrets.unlistedTo) addPhone(secrets.unlistedTo);
   if (secrets.accessToken) add(secrets.accessToken, PLACEHOLDERS.accessToken);
   if (secrets.phoneNumberId) add(secrets.phoneNumberId, PLACEHOLDERS.phoneNumberId);
   if (secrets.businessAccountId) {
@@ -126,6 +131,9 @@ export function scrub<T>(value: T, secrets: ScrubSecrets = {}): T {
         break;
       case 'fbtrace_id':
         add(node, PLACEHOLDERS.fbtraceId);
+        break;
+      case 'header_handle':
+        if (parentKey === 'example') add(node, PLACEHOLDERS.headerHandle);
         break;
       case 'before':
       case 'after':

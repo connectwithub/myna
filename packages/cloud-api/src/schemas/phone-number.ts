@@ -105,6 +105,7 @@ export const FieldListSchema = z.array(z.string().trim().min(1)).min(1);
  * unrequested and unknown fields are simply absent or passed through.
  */
 export const PhoneNumberInfoSchema = z.looseObject({
+  /** The phone-number id. Always returned. */
   id: z.string().min(1),
   /** The number as people see it, with spaces and a plus sign, e.g. `+1 555-000-0000`. */
   display_phone_number: z.string().optional(),
@@ -133,7 +134,11 @@ export const PhoneNumberInfoSchema = z.looseObject({
   whatsapp_business_manager_messaging_limit: z.string().optional(),
 });
 
-/** A business phone number as Meta reports it. */
+/**
+ * A business phone number as Meta reports it.
+ *
+ * @useDeclaredType
+ */
 export type PhoneNumberInfo = z.output<typeof PhoneNumberInfoSchema>;
 
 /**
@@ -142,14 +147,19 @@ export type PhoneNumberInfo = z.output<typeof PhoneNumberInfoSchema>;
  * have set them all.
  */
 export const BusinessProfileSchema = z.looseObject({
+  /** `whatsapp`; Meta returns it whether or not it was asked for. */
   messaging_product: z.literal('whatsapp').optional(),
   /** The text of the profile's About section. */
   about: z.string().optional(),
+  /** The business's address. */
   address: z.string().optional(),
+  /** A description of the business. */
   description: z.string().optional(),
+  /** The contact email address. */
   email: z.string().optional(),
   /** A URL for the profile picture. Changing the picture needs a resumable-upload handle. */
   profile_picture_url: z.string().optional(),
+  /** Up to two website URLs. */
   websites: z.array(z.string()).optional(),
   /**
    * The business category. Reads are not limited to `BUSINESS_VERTICALS`,
@@ -158,7 +168,11 @@ export const BusinessProfileSchema = z.looseObject({
   vertical: z.string().optional(),
 });
 
-/** A business profile as Meta reports it. */
+/**
+ * A business profile as Meta reports it.
+ *
+ * @useDeclaredType
+ */
 export type BusinessProfile = z.output<typeof BusinessProfileSchema>;
 
 /** Body of `GET /{phone-number-id}/whatsapp_business_profile`: the profile inside a `data` list. */
@@ -177,7 +191,9 @@ export const UpdateBusinessProfileInputSchema = z
   .looseObject({
     /** The About text, 1 to `LIMITS.profileAbout` characters. */
     about: z.string().min(1).max(LIMITS.profileAbout).optional(),
+    /** The business's address, up to `LIMITS.profileAddress` characters. */
     address: z.string().max(LIMITS.profileAddress).optional(),
+    /** A description of the business, up to `LIMITS.profileDescription` characters. */
     description: z.string().max(LIMITS.profileDescription).optional(),
     /** A contact email address in valid email format. */
     email: z.email().max(LIMITS.profileEmail).optional(),
@@ -193,5 +209,9 @@ export const UpdateBusinessProfileInputSchema = z
     message: 'expected at least one field to update',
   });
 
-/** What `BusinessProfileApi.update` accepts. */
+/**
+ * What `BusinessProfileApi.update` accepts.
+ *
+ * @useDeclaredType
+ */
 export type UpdateBusinessProfileInput = z.input<typeof UpdateBusinessProfileInputSchema>;

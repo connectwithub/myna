@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CloudApiClient, UnexpectedResponseError, ValidationError } from '../src/index.js';
+import { CloudApiClient, LIMITS, UnexpectedResponseError, ValidationError } from '../src/index.js';
 import { OutboundMessageSchema } from '../src/schemas/messages.js';
 
 const SEND_RESPONSE = {
@@ -281,13 +281,21 @@ describe('messages.sendTemplate', () => {
       { type: 'flow', index: 3, flowToken: 'opaque-1', flowActionData: { plan: 'basic' } },
       [{ type: 'action', action: { flow_token: 'opaque-1', flow_action_data: { plan: 'basic' } } }],
     ],
-  ] as const)('sends a %s button with its index', async (_label, button, parameters) => {
-    const { wa, sentBody } = client();
-    await wa.messages.sendTemplate({ to: TO, name: 'promo', language: 'en_US', buttons: [button] });
-    expect(sentBody().template.components).toEqual([
-      { type: 'button', sub_type: button.type, index: button.index, parameters },
-    ]);
-  });
+  ] as const)(
+    'sends a %s button with its index as a string',
+    async (_label, button, parameters) => {
+      const { wa, sentBody } = client();
+      await wa.messages.sendTemplate({
+        to: TO,
+        name: 'promo',
+        language: 'en_US',
+        buttons: [button],
+      });
+      expect(sentBody().template.components).toEqual([
+        { type: 'button', sub_type: button.type, index: String(button.index), parameters },
+      ]);
+    },
+  );
 
   it('emits header, body and buttons in that order', async () => {
     const { wa, sentBody } = client();
@@ -306,9 +314,32 @@ describe('messages.sendTemplate', () => {
     expect(components.map((c) => [c.type, c.sub_type, c.index])).toEqual([
       ['header', undefined, undefined],
       ['body', undefined, undefined],
-      ['button', 'quick_reply', 1],
-      ['button', 'url', 0],
+      ['button', 'quick_reply', '1'],
+      ['button', 'url', '0'],
     ]);
+  });
+
+  it('accepts a button index on the wire as a number or a string of digits', () => {
+    const withIndex = (index: unknown) => ({
+      ...ENVELOPE,
+      type: 'template',
+      template: {
+        name: 'promo',
+        language: { code: 'en_US' },
+        components: [
+          {
+            type: 'button',
+            sub_type: 'quick_reply',
+            index,
+            parameters: [{ type: 'payload', payload: 'stop' }],
+          },
+        ],
+      },
+    });
+    expect(OutboundMessageSchema.safeParse(withIndex(0)).success).toBe(true);
+    expect(OutboundMessageSchema.safeParse(withIndex('0')).success).toBe(true);
+    expect(OutboundMessageSchema.safeParse(withIndex(-1)).success).toBe(false);
+    expect(OutboundMessageSchema.safeParse(withIndex('first')).success).toBe(false);
   });
 
   it('sends raw components as given, for parameter types the helper does not build', async () => {
@@ -525,6 +556,23 @@ describe('messages reaction, location and contacts', () => {
     ];
     await wa.messages.sendContacts({ to: TO, contacts });
     expect(sentBody()).toEqual({ ...ENVELOPE, type: 'contacts', contacts });
+  });
+
+  it('sendContacts takes up to LIMITS.contactsPerMessage cards and rejects one more', async () => {
+    const card = { name: { formatted_name: 'Ana Silva' } };
+    const cards = (n: number) => Array.from({ length: n }, () => card);
+
+    const { wa, sentBody } = client();
+    await wa.messages.sendContacts({ to: TO, contacts: cards(LIMITS.contactsPerMessage) });
+    expect(sentBody().contacts).toHaveLength(LIMITS.contactsPerMessage);
+
+    const over = client();
+    const error = await over.wa.messages
+      .sendContacts({ to: TO, contacts: cards(LIMITS.contactsPerMessage + 1) })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ValidationError);
+    expect((error as ValidationError).issues[0]?.path).toEqual(['contacts']);
+    expect(over.fetch).not.toHaveBeenCalled();
   });
 });
 

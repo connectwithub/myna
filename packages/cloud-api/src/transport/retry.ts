@@ -1,3 +1,4 @@
+/** How {@link GraphTransport} retries a failed call that is safe to repeat. */
 export interface RetryPolicy {
   /** Total attempts including the first. `1` disables retries. Default 3. */
   maxAttempts: number;
@@ -7,6 +8,7 @@ export interface RetryPolicy {
   maxDelayMs: number;
 }
 
+/** Three attempts, the first backoff window up to 500 ms, no wait over 30 s. */
 export const DEFAULT_RETRY_POLICY: Readonly<RetryPolicy> = {
   maxAttempts: 3,
   baseDelayMs: 500,

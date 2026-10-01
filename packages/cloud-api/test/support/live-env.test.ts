@@ -18,7 +18,31 @@ describe('readLiveEnv', () => {
       phoneNumberId: '',
       to: '',
       businessAccountId: undefined,
+      unlistedTo: undefined,
+      templateName: 'hello_world',
+      templateLanguage: 'en_US',
     });
+  });
+
+  it('reads the template to send, defaulting to the hello_world sample in en_US', () => {
+    expect(readLiveEnv(required)).toMatchObject({
+      templateName: 'hello_world',
+      templateLanguage: 'en_US',
+    });
+    expect(
+      readLiveEnv({
+        ...required,
+        MYNA_LIVE_TEMPLATE_NAME: 'order_update',
+        MYNA_LIVE_TEMPLATE_LANGUAGE: 'pt_BR',
+      }),
+    ).toMatchObject({ templateName: 'order_update', templateLanguage: 'pt_BR' });
+  });
+
+  it('reads the unlisted recipient only when live', () => {
+    const env = { ...required, MYNA_LIVE_UNLISTED_TO: '15550009999' };
+    expect(readLiveEnv(env).unlistedTo).toBe('15550009999');
+    expect(readLiveEnv({ ...env, MYNA_LIVE: undefined }).unlistedTo).toBeUndefined();
+    expect(readLiveEnv(required).unlistedTo).toBeUndefined();
   });
 
   it('is on with MYNA_LIVE=1 and the token, phone-number id and recipient', () => {

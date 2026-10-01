@@ -1,3 +1,4 @@
+import type { MetaErrorResponse } from '../schemas/common.js';
 import { type Classification, classifyMetaError, type ErrorCategory } from './categories.js';
 
 /** Base class for every error Myna throws. `instanceof MynaError` catches them all. */
@@ -12,29 +13,33 @@ export class MynaError extends Error {
   }
 }
 
-/** The `error` object of a Graph API error response, as Meta documents it. */
-export interface MetaErrorBody {
-  message?: string;
-  type?: string;
-  code?: number;
-  error_subcode?: number;
-  error_user_title?: string;
-  error_user_msg?: string;
-  error_data?: { messaging_product?: string; details?: string; [key: string]: unknown };
-  is_transient?: boolean;
-  fbtrace_id?: string;
-  [key: string]: unknown;
-}
+/**
+ * The `error` object of a Graph API error response, as
+ * {@link MetaErrorResponseSchema} describes it. Unknown fields are kept.
+ *
+ * @useDeclaredType
+ */
+export type MetaErrorBody = MetaErrorResponse['error'];
 
+/** What {@link MetaApiError.from} builds an error from. */
 export interface MetaApiErrorInit {
+  /** Meta's error code, or {@link NO_META_CODE} when the response carried none. */
   code: number;
+  /** Meta's message, or a description of the HTTP failure. */
   message: string;
+  /** HTTP status of the response. Absent for errors that arrived by webhook. */
   httpStatus?: number | undefined;
+  /** Meta's `error_subcode`. */
   subcode?: number | undefined;
+  /** Meta's exception type, e.g. `OAuthException`. */
   type?: string | undefined;
+  /** Meta's `error_data.details`. */
   details?: string | undefined;
+  /** Meta's `fbtrace_id`. */
   fbtraceId?: string | undefined;
+  /** Wait requested by a `Retry-After` header, in ms. */
   retryAfterMs?: number | undefined;
+  /** The error object exactly as Meta sent it. */
   body?: MetaErrorBody | undefined;
 }
 
@@ -44,10 +49,13 @@ export interface MetaApiErrorInit {
  * {@link MetaApiError.from} to get the right one.
  */
 export class MetaApiError extends MynaError {
+  /** The group the code belongs to; the subclass matches it. */
   readonly category: ErrorCategory;
   /** Meta's error code, e.g. `131047`. */
   readonly code: number;
+  /** Meta's `error_subcode`, e.g. `33` under code `100`. */
   readonly subcode: number | undefined;
+  /** Meta's exception type, e.g. `OAuthException`. */
   readonly type: string | undefined;
   /** HTTP status of the response. Absent for errors that arrived by webhook. */
   readonly httpStatus: number | undefined;
@@ -81,7 +89,8 @@ export class MetaApiError extends MynaError {
     const classification = classifyMetaError({
       code: init.code,
       httpStatus: init.httpStatus,
-      isTransient: init.body?.is_transient,
+      isTransient:
+        typeof init.body?.is_transient === 'boolean' ? init.body.is_transient : undefined,
     });
     const Ctor = ERROR_CLASSES[classification.category];
     return new Ctor(init, classification);
@@ -122,6 +131,7 @@ const ERROR_CLASSES: Readonly<
  * acceptable is the caller's call.
  */
 export class NetworkError extends MynaError {
+  /** The call was not safe to repeat, and Meta may have acted on it before the failure. */
   readonly deliveryUnknown: boolean;
   /** Status of the non-Meta response, when an intermediary answered. Absent when nothing did. */
   readonly httpStatus: number | undefined;
@@ -138,12 +148,15 @@ export class NetworkError extends MynaError {
 
 /** One problem found while validating input or a response. */
 export interface ValidationIssue {
+  /** Where the problem is, e.g. `['interactive', 'action', 'buttons', 3]`. */
   path: ReadonlyArray<PropertyKey>;
+  /** What is wrong there. */
   message: string;
 }
 
 /** The input failed local validation; nothing was sent to Meta. */
 export class ValidationError extends MynaError {
+  /** Every problem found, each with its path. */
   readonly issues: ReadonlyArray<ValidationIssue>;
 
   constructor(message: string, issues: ReadonlyArray<ValidationIssue>) {
@@ -157,8 +170,11 @@ export class ValidationError extends MynaError {
  * Usually means a Graph API version change; the raw body is attached.
  */
 export class UnexpectedResponseError extends MynaError {
+  /** HTTP status of the response. */
   readonly httpStatus: number;
+  /** The body as received. */
   readonly responseBody: unknown;
+  /** What did not match the expected shape, when a schema check failed. */
   readonly issues: ReadonlyArray<ValidationIssue>;
 
   constructor(

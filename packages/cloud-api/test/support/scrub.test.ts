@@ -16,6 +16,8 @@ const DISPLAY_NUMBER = '+1 555-765-4321';
 const VERIFIED_NAME = 'Synthetic Shop';
 const MEDIA_URL = `https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=${MEDIA_ID}&ext=1&hash=AbC`;
 const FBTRACE_ID = 'AbCdEfGhIjKlMnOp';
+const HEADER_HANDLE =
+  'https://scontent.whatsapp.net/v/t61.29466-34/12345_n.jpg?ccb=1-7&oh=01_Signed&oe=6A1B2C3D';
 
 const secrets = {
   accessToken: TOKEN,
@@ -48,6 +50,17 @@ function recorded() {
       components: [{ type: 'BODY', text: 'Hi' }],
       future_field: { kept: true },
       id: TEMPLATE_ID,
+    },
+    mediaTemplate: {
+      name: 'spring_sale',
+      language: 'en_US',
+      status: 'APPROVED',
+      category: 'MARKETING',
+      components: [
+        { type: 'HEADER', format: 'IMAGE', example: { header_handle: [HEADER_HANDLE] } },
+        { type: 'BODY', text: 'Sale' },
+      ],
+      id: '111222333444666',
     },
     phoneNumber: {
       id: PHONE_NUMBER_ID,
@@ -88,6 +101,7 @@ describe('scrub', () => {
       'lookaside.fbsbx.com',
       FBTRACE_ID,
       'QVFIUmFmdGVy',
+      'scontent.whatsapp.net',
     ]) {
       expect(text).not.toContain(value);
     }
@@ -116,6 +130,33 @@ describe('scrub', () => {
       cursors: { before: 'scrubbed-cursor-1', after: 'scrubbed-cursor-2' },
       next: 'https://graph.invalid/paging/next',
     });
+  });
+
+  it('replaces template header samples with one fixed placeholder', () => {
+    const out = scrub(recorded(), secrets);
+    expect(out.mediaTemplate.components[0]).toEqual({
+      type: 'HEADER',
+      format: 'IMAGE',
+      example: { header_handle: [PLACEHOLDERS.headerHandle] },
+    });
+
+    const two = scrub({ example: { header_handle: [HEADER_HANDLE, `${HEADER_HANDLE}&n=2`] } });
+    expect(two.example.header_handle).toEqual([
+      PLACEHOLDERS.headerHandle,
+      PLACEHOLDERS.headerHandle,
+    ]);
+  });
+
+  it('replaces the unlisted recipient wherever it appears', () => {
+    const out = scrub(
+      { error: { message: '(#131030) 447700900999 is not in the allowed list', code: 131030 } },
+      { unlistedTo: '+447700900999' },
+    );
+    expect(out.error.message).toBe('(#131030) 15550001111 is not in the allowed list');
+  });
+
+  it('leaves a header_handle outside an example alone', () => {
+    expect(scrub({ header_handle: 'kept' })).toEqual({ header_handle: 'kept' });
   });
 
   it('gives the same output on every run', () => {

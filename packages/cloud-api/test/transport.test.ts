@@ -7,8 +7,10 @@ import {
   GraphTransport,
   MynaError,
   NetworkError,
+  NO_META_CODE,
   PermanentError,
   RateLimitError,
+  RecipientError,
   TransientError,
   type TransportOptions,
   UnexpectedResponseError,
@@ -207,6 +209,67 @@ describe('GraphTransport', () => {
     expect(JSON.stringify({ ...error, message: error.message, stack: error.stack })).not.toContain(
       TOKEN,
     );
+  });
+});
+
+describe('GraphTransport: error bodies', () => {
+  it("keeps Meta's error object on the error, unknown fields included", async () => {
+    const body = {
+      message: '(#131030) Recipient phone number not in allowed list',
+      type: 'OAuthException',
+      code: 131030,
+      error_data: { messaging_product: 'whatsapp', details: 'Add the number first' },
+      fbtrace_id: 'trace',
+      is_transient: false,
+    };
+    const fetch = vi.fn(async () => json(400, { error: body }));
+    const error = await transport(fetch)
+      .request(post)
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(RecipientError);
+    expect(error).toMatchObject({
+      code: 131030,
+      type: 'OAuthException',
+      details: 'Add the number first',
+      fbtraceId: 'trace',
+      body,
+    });
+  });
+
+  it('treats { error: "…" } on a send as a gateway answer: delivery unknown, not retried', async () => {
+    const fetch = vi.fn(async () => json(502, { error: 'Bad Gateway' }));
+    const error = await transport(fetch)
+      .request(post)
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(NetworkError);
+    expect(error.deliveryUnknown).toBe(true);
+    expect(error.httpStatus).toBe(502);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats { error: "…" } with a 4xx as an error with no Meta code and no Meta body', async () => {
+    const fetch = vi.fn(async () => json(400, { error: 'Bad Request' }));
+    const error = await transport(fetch)
+      .request(get)
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(PermanentError);
+    expect(error.code).toBe(NO_META_CODE);
+    expect(error.body).toBeUndefined();
+    expect(error.message).toContain('HTTP 400');
+  });
+
+  it('does not retry a send on an error object without a numeric code', async () => {
+    // Only Meta's own error object makes a send safe to retry.
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json(503, { error: { message: 'busy', code: '2' } }))
+      .mockResolvedValueOnce(json(200, { ok: true }));
+    const error = await transport(fetch)
+      .request(post)
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(NetworkError);
+    expect(error.deliveryUnknown).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -6,6 +6,7 @@ import {
   NetworkError,
   UnexpectedResponseError,
 } from '../errors/errors.js';
+import { MetaErrorResponseSchema } from '../schemas/common.js';
 import {
   backoffDelay,
   DEFAULT_RETRY_POLICY,
@@ -16,6 +17,7 @@ import {
 
 /** Graph API version used when none is configured. Bumped deliberately, with a changeset. */
 export const DEFAULT_GRAPH_API_VERSION = 'v25.0';
+/** Where the Graph API lives. */
 export const DEFAULT_GRAPH_BASE_URL = 'https://graph.facebook.com';
 
 /**
@@ -32,6 +34,7 @@ export const DEFAULT_TRUSTED_HOSTS: ReadonlyArray<string> = Object.freeze([
   'whatsapp.com',
 ]);
 
+/** How to reach the Graph API: the token, version, base URL, timeouts and retries. */
 export interface TransportOptions {
   /** A system-user or business-integration token. Never logged or attached to errors. */
   accessToken: string;
@@ -54,10 +57,13 @@ export interface TransportOptions {
   trustedHosts?: ReadonlyArray<string> | undefined;
 }
 
+/** One Graph API call for {@link GraphTransport.request}. */
 export interface RequestOptions<S extends z.ZodType> {
+  /** HTTP method. */
   method: 'GET' | 'POST' | 'DELETE';
   /** Path below the version segment, e.g. `"/123/messages"`. */
   path: string;
+  /** Query parameters; `undefined` values are left out. */
   query?: Record<string, string | number | boolean | undefined> | undefined;
   /**
    * Sent as JSON, except a `FormData`, which goes out as `multipart/form-data`
@@ -77,7 +83,9 @@ export interface RequestOptions<S extends z.ZodType> {
 
 /** Thin, typed wrapper over the Graph API: auth, versioning, retries, error mapping. */
 export class GraphTransport {
+  /** The Graph API version every path is sent under, e.g. `v25.0`. */
   readonly apiVersion: string;
+  /** The base URL, without a trailing slash. */
   readonly baseUrl: string;
   readonly #accessToken: string;
   readonly #fetch: typeof fetch;
@@ -108,6 +116,11 @@ export class GraphTransport {
       .filter((suffix) => suffix !== '');
   }
 
+  /**
+   * Make a Graph API call and return its body parsed with `options.schema`.
+   * Failures throw the matching {@link MynaError}; retries follow the policy
+   * and `options.idempotent`.
+   */
   async request<S extends z.ZodType>(options: RequestOptions<S>): Promise<z.output<S>> {
     const url = this.#url(options.path, options.query);
     return this.#withRetries(options.idempotent, () => this.#once(url, options));
@@ -128,9 +141,14 @@ export class GraphTransport {
    * itself is `http:` (the fake Graph API on 127.0.0.1). Trust is decided by
    * hostname alone, not port, so still pass only URLs that came from the Graph API.
    */
-  async getBytes(
-    url: string,
-  ): Promise<{ bytes: Uint8Array; contentType: string | undefined; status: number }> {
+  async getBytes(url: string): Promise<{
+    /** The response body. */
+    bytes: Uint8Array;
+    /** The response's `content-type`, when it had one. */
+    contentType: string | undefined;
+    /** HTTP status of the response. */
+    status: number;
+  }> {
     if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) {
       throw new MynaError('getBytes needs an absolute http(s) URL', { retryable: false });
     }
@@ -310,7 +328,7 @@ function parseJson(text: string): unknown {
 function toMetaApiError(response: Response, parsed: unknown): MetaApiError {
   const body = extractErrorBody(parsed);
   return MetaApiError.from({
-    code: typeof body?.code === 'number' ? body.code : NO_META_CODE,
+    code: body?.code ?? NO_META_CODE,
     message: body?.message ?? `HTTP ${response.status} ${response.statusText}`.trim(),
     httpStatus: response.status,
     subcode: body?.error_subcode,
@@ -322,9 +340,8 @@ function toMetaApiError(response: Response, parsed: unknown): MetaApiError {
   });
 }
 
+/** Meta's `error` object, or `undefined` when the body is not a Graph API error response. */
 function extractErrorBody(parsed: unknown): MetaErrorBody | undefined {
-  if (typeof parsed !== 'object' || parsed === null) return undefined;
-  const error = (parsed as { error?: unknown }).error;
-  if (typeof error !== 'object' || error === null) return undefined;
-  return error as MetaErrorBody;
+  const result = MetaErrorResponseSchema.safeParse(parsed);
+  return result.success ? result.data.error : undefined;
 }

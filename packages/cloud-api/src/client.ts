@@ -5,6 +5,7 @@ import { BusinessProfileApi, PhoneNumberApi } from './resources/phone-number.js'
 import { TemplatesApi } from './resources/templates.js';
 import { GraphTransport, type TransportOptions } from './transport/transport.js';
 
+/** Options for {@link CloudApiClient}: the phone number, and how to reach the Graph API. */
 export interface CloudApiClientOptions extends TransportOptions {
   /**
    * The id of the sending phone number (from WhatsApp Manager or the
@@ -28,18 +29,24 @@ export interface CloudApiClientOptions extends TransportOptions {
  * ```
  */
 export class CloudApiClient {
+  /** The id of the phone number this client sends from. */
   readonly phoneNumberId: string;
   /** The business account id, when one was configured. */
   readonly businessAccountId: string | undefined;
+  /** Send messages and mark received ones as read. */
   readonly messages: MessagesApi;
+  /** Upload, read, download and delete media on this phone number. */
   readonly media: MediaApi;
   /** Template management on the business account. Needs `businessAccountId`. */
   readonly templates: TemplatesApi;
+  /** The phone number's display number, verified name, quality rating and limits. */
   readonly phoneNumber: PhoneNumberApi;
+  /** Read and update the phone number's business profile. */
   readonly businessProfile: BusinessProfileApi;
   /** The underlying transport, for Graph calls Myna does not wrap yet. */
   readonly transport: GraphTransport;
 
+  /** @throws {MynaError} when `accessToken` or `phoneNumberId` is empty. */
   constructor(options: CloudApiClientOptions) {
     if (!options.phoneNumberId) {
       throw new MynaError('phoneNumberId is required', { retryable: false });

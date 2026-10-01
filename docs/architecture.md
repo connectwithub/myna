@@ -27,7 +27,7 @@ Myna is a set of small TypeScript packages for building on the WhatsApp Cloud AP
 
 | Package | Responsibility | Runtime deps |
 |---|---|---|
-| `@mynakit/cloud-api` | HTTP client for the Graph API endpoints WhatsApp uses; Zod schemas for every request, response and webhook payload; the error taxonomy. `/testing` ships an in-process fake Graph API. | `zod` |
+| `@mynakit/cloud-api` | HTTP client for the Graph API endpoints WhatsApp uses: messages (every outbound type and mark-as-read), media, message templates, and the phone number with its business profile. Zod schemas for every request, response and webhook payload, including Meta's error body (`MetaErrorResponseSchema`); the error taxonomy. `/testing` ships an in-process fake Graph API. | `zod` |
 | `@mynakit/webhooks` | Verify handshake, signature check, normalise payloads into typed events, idempotent dispatch. Simulator: generate signed, realistic webhook payloads and post them to a local endpoint; replay recorded fixtures. | `cloud-api` |
 | `@mynakit/campaigns` | Send one template to a large audience safely: batching, per-number and per-tenant rate limits, idempotent sends, error-driven retries, pause/resume/cancel, progress events, pricing and wallet hooks. | `cloud-api`, `bullmq` |
 | `@mynakit/mcp` | Model Context Protocol server exposing the client and simulator (send, templates, media, replay) for a development number. | `cloud-api`, `webhooks` |

@@ -3,5 +3,11 @@
   "entryPointStrategy": "packages",
   "entryPoints": ["packages/*"],
   "out": "docs/api",
-  "name": "Myna"
+  "name": "Myna",
+  "packagesRequiringDocumentation": ["@mynakit/cloud-api"],
+  "validation": {
+    "notExported": true,
+    "invalidLink": true,
+    "notDocumented": true
+  }
 }

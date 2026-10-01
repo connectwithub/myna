@@ -93,6 +93,50 @@ describe('CloudApiClient', () => {
     }
   });
 
+  it('sends every resource through its one transport, so one fetch sees them all', async () => {
+    const answers: Record<string, unknown> = {
+      '/v25.0/1/messages': {
+        messaging_product: 'whatsapp',
+        contacts: [{ input: '15551234567', wa_id: '15551234567' }],
+        messages: [{ id: 'wamid.A' }],
+      },
+      '/v25.0/3': {
+        messaging_product: 'whatsapp',
+        url: 'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=3',
+        mime_type: 'image/png',
+        sha256: 'c0ffee',
+        file_size: 3,
+        id: '3',
+      },
+      '/v25.0/2/message_templates': { data: [] },
+      '/v25.0/1': { id: '1' },
+      '/v25.0/1/whatsapp_business_profile': { data: [{ messaging_product: 'whatsapp' }] },
+    };
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+      const body = answers[new URL(String(input)).pathname];
+      return new Response(JSON.stringify(body), { status: body === undefined ? 404 : 200 });
+    });
+    const wa = new CloudApiClient({
+      accessToken: 'one-token',
+      phoneNumberId: '1',
+      businessAccountId: '2',
+      fetch,
+      retry: false,
+    });
+
+    await wa.messages.sendText({ to: '15551234567', body: 'Hello' });
+    await wa.media.get('3');
+    for await (const template of wa.templates.list()) expect(template).toBeUndefined();
+    await wa.phoneNumber.get();
+    await wa.businessProfile.get();
+
+    const calls = fetch.mock.calls as unknown as Array<[string, RequestInit]>;
+    expect(calls.map(([url]) => new URL(url).pathname)).toEqual(Object.keys(answers));
+    for (const [, init] of calls) {
+      expect(init.headers).toMatchObject({ authorization: 'Bearer one-token' });
+    }
+  });
+
   it('passes an absent business account id on to templates', () => {
     constructedWith.clear();
     new CloudApiClient({ accessToken: 't', phoneNumberId: '1' });

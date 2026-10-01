@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { LiveEnv } from './live-env.js';
+import { type LiveEnv, PUBLIC_LIVE_VARIABLES } from './live-env.js';
 import { ACCESS_TOKEN_PATTERN, scrub } from './scrub.js';
 
 /** `packages/cloud-api/test/fixtures/`. */
@@ -19,6 +19,11 @@ const FixtureSchema = z.object({
     schema: z.string().min(1),
     /** Day of the recording, `YYYY-MM-DD`. */
     recordedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    /**
+     * For an error response: the class Myna must turn it into, e.g. `AuthError`.
+     * Checked by the fixtures contract test.
+     */
+    errorClass: z.string().min(1).optional(),
   }),
   status: z.number().int(),
   body: z.unknown(),
@@ -103,11 +108,17 @@ export function findSecrets(text: string, secrets: Readonly<Record<string, strin
   return found;
 }
 
-/** The `MYNA_LIVE_*` variables that are set, by name. */
+/**
+ * The `MYNA_LIVE_*` variables that are set, by name, leaving out the ones that
+ * hold no private value (the template name and language).
+ */
 export function liveVariables(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   return Object.fromEntries(
     Object.entries(env).filter(
-      (entry): entry is [string, string] => entry[0].startsWith('MYNA_LIVE_') && Boolean(entry[1]),
+      (entry): entry is [string, string] =>
+        entry[0].startsWith('MYNA_LIVE_') &&
+        Boolean(entry[1]) &&
+        !PUBLIC_LIVE_VARIABLES.includes(entry[0]),
     ),
   );
 }
@@ -119,6 +130,7 @@ function liveSecrets(live: LiveEnv): Record<string, string> {
       phoneNumberId: live.phoneNumberId,
       businessAccountId: live.businessAccountId ?? '',
       to: live.to,
+      unlistedTo: live.unlistedTo ?? '',
     }).filter(([, value]) => value !== ''),
   );
 }
