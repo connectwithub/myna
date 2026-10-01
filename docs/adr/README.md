@@ -8,7 +8,8 @@ Decisions a contributor could reasonably question, in [MADR](https://adr.github.
 | [0002](0002-zod-as-source-of-types.md) | Zod schemas in Meta's wire format are the single source of types | accepted |
 | [0003](0003-error-taxonomy.md) | Six error categories with a retryable flag; sends are never retried blindly | accepted |
 | [0004](0004-webhook-verification-and-idempotency.md) | Verify raw bytes, dedupe per event, acknowledge fast | superseded by 0006 |
-| [0005](0005-campaign-scheduling-model.md) | Atomic claims and run attempts instead of leader election | accepted |
+| [0005](0005-campaign-scheduling-model.md) | Atomic claims and run attempts instead of leader election | superseded by 0007 |
 | [0006](0006-webhook-router-and-dedupe.md) | Verify raw bytes, claim event keys before dispatch, answer within a time budget | accepted |
+| [0007](0007-one-job-per-recipient.md) | Enqueue one job per recipient, in batches | accepted |
 
 New record: copy the newest one, take the next number, keep the title an imperative phrase.
