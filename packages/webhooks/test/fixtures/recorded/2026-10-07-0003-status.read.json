@@ -1,0 +1,50 @@
+{
+  "meta": {
+    "recordedOn": "2026-10-07",
+    "receivedAt": "2026-10-07T12:30:08.705Z",
+    "events": [
+      "status.read"
+    ]
+  },
+  "body": {
+    "object": "whatsapp_business_account",
+    "entry": [
+      {
+        "id": "200000000000001",
+        "changes": [
+          {
+            "value": {
+              "messaging_product": "whatsapp",
+              "metadata": {
+                "display_phone_number": "15550000000",
+                "phone_number_id": "100000000000001"
+              },
+              "contacts": [
+                {
+                  "wa_id": "15550001111",
+                  "user_id": "scrubbed-1"
+                }
+              ],
+              "statuses": [
+                {
+                  "id": "wamid.scrubbed1",
+                  "status": "read",
+                  "timestamp": "1791376207",
+                  "recipient_id": "15550001111",
+                  "recipient_user_id": "scrubbed-1",
+                  "pricing": {
+                    "billable": false,
+                    "pricing_model": "PMP",
+                    "category": "service",
+                    "type": "free_customer_service"
+                  }
+                }
+              ]
+            },
+            "field": "messages"
+          }
+        ]
+      }
+    ]
+  }
+}
