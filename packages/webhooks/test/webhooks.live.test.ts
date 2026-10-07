@@ -13,7 +13,7 @@ import { parseRecordedWebhook } from '../src/simulator/recorded.js';
 import type { RecordedWebhook } from '../src/simulator/types.js';
 import { FIXTURES_DIR, liveVariables, writeFixture } from './support/fixtures.js';
 import { readLiveEnv } from './support/live-env.js';
-import { type ScrubSecrets, scrub } from './support/scrub.js';
+import { PLACEHOLDERS, type ScrubSecrets, scrub } from './support/scrub.js';
 
 // The recorder: a local server that captures the webhooks Meta sends to your own
 // test app, scrubs them and writes them to test/fixtures/recorded/ as recorded
@@ -625,6 +625,72 @@ describe('recorder: recording deliveries (offline)', () => {
     expect(text).not.toContain('109876543210123');
   });
 
+  it('records a shared contact with its vCard replaced by one made of placeholders', async () => {
+    const card = Buffer.from(
+      [
+        'BEGIN:VCARD',
+        'VERSION:3.0',
+        'N:Person;Shared;;;',
+        'FN:Shared Person',
+        'TEL;type=CELL;waid=447700900456:+44 7700 900456',
+        'END:VCARD',
+      ].join('\n'),
+    ).toString('base64');
+    const body = privateText();
+    const message = body.entry[0]?.changes[0]?.value.messages[0] as Record<string, unknown>;
+    Object.assign(message, {
+      type: 'contacts',
+      text: undefined,
+      contacts: [
+        {
+          name: { formatted_name: 'Shared Person' },
+          phones: [{ phone: '+44 7700 900456', wa_id: '447700900456' }],
+          vcard: card,
+          origin: 'contact_share',
+        },
+      ],
+    });
+    const recorder = recorderFor();
+    const { bytes, signature } = signed(body);
+    expect(await recorder.receive(bytes, signature)).toBe(200);
+    expect(recorder.refused).toEqual([]);
+    expect(recorder.written).toEqual(['recorded/2026-10-01-0001-message.contacts.json']);
+
+    const text = readFileSync(join(directory, recorder.written[0] as string), 'utf8');
+    for (const value of ['Shared', '7700', '447700900456', card, card.replace(/=+$/, '')]) {
+      expect(text).not.toContain(value);
+    }
+    const saved = (JSON.parse(text) as RecordedWebhook).body as unknown as typeof body;
+    const savedMessage = saved.entry[0]?.changes[0]?.value.messages[0] as unknown as
+      | { contacts: Array<Record<string, unknown>> }
+      | undefined;
+    const kept = savedMessage?.contacts ?? [];
+    expect(kept[0]?.origin).toBe('contact_share');
+    // The sender's profile name and number come first, so the contact's are the second of each.
+    const expected = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      `N:;${PLACEHOLDERS.name(2)};;;`,
+      `FN:${PLACEHOLDERS.name(2)}`,
+      `TEL;type=CELL:+${PLACEHOLDERS.phoneNumber(2)}`,
+      'END:VCARD',
+    ].join('\n');
+    expect(kept[0]?.vcard).toBe(Buffer.from(expected, 'utf8').toString('base64'));
+  });
+
+  it('refuses a recording that still holds a live value hidden in base64', async () => {
+    const hidden = Buffer.from('note for marker-value-1234, kept').toString('base64');
+    const recorder = recorderFor({ secrets: { MARKER: 'marker-value-1234' } });
+    const { bytes, signature } = signed(privateStatus({ pricing: { category: hidden } }));
+    expect(await recorder.receive(bytes, signature)).toBe(200);
+    expect(recorder.written).toEqual([]);
+    expect(filesIn(directory)).toEqual([]);
+    expect(recorder.refused).toHaveLength(1);
+    expect(recorder.refused[0]).toContain('MARKER in base64');
+    expect(recorder.refused[0]).not.toContain('marker-value-1234');
+    expect(recorder.refused[0]).not.toContain(hidden);
+  });
+
   it('answers the sender of the first inbound text once, and no one else', async () => {
     const replies: string[] = [];
     const recorder = recorderFor({
@@ -774,6 +840,10 @@ describe('recorder: listening (offline)', () => {
   });
 
   it('writes only under the folder it was given', async () => {
+    // The package's own recordings may exist; what matters is that they are not touched.
+    const own = join(FIXTURES_DIR, 'recorded');
+    const listOwn = () => (existsSync(own) ? readdirSync(own).sort() : []);
+    const before = listOwn();
     const { url } = await start();
     const { bytes, signature } = signed(privateText());
     await fetch(url, {
@@ -782,7 +852,7 @@ describe('recorder: listening (offline)', () => {
       body: bytes,
     });
     expect(filesIn(directory)).toHaveLength(1);
-    expect(existsSync(join(FIXTURES_DIR, 'recorded'))).toBe(false);
+    expect(listOwn()).toEqual(before);
   });
 });
 

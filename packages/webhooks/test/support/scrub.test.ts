@@ -1,5 +1,6 @@
 import { WebhookPayloadSchema } from '@mynakit/cloud-api';
 import { describe, expect, it } from 'vitest';
+import { findSecrets } from './fixtures.js';
 import { isPlaceholder, PLACEHOLDERS, scrub } from './scrub.js';
 
 // Synthetic values only. The token is assembled at runtime so no token-shaped
@@ -451,6 +452,187 @@ describe('scrub', () => {
   it('does not replace an identifier inside a longer number', () => {
     const out = scrub({ entry: [{ id: '178999', changes: [] }], note: '1789990000 and 178999' });
     expect(out.note).toBe(`1789990000 and ${PLACEHOLDERS.businessAccountId}`);
+  });
+});
+
+/** What Meta sends with a shared contact: its name and number again, as base64 vCard text. */
+function cardOf(name: string, phone: string, waId: string): string {
+  const text = [
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    `N:${name.split(' ').reverse().join(';')};;;`,
+    `FN:${name}`,
+    `TEL;type=CELL;waid=${waId}:${phone}`,
+    'END:VCARD',
+  ].join('\n');
+  return Buffer.from(text, 'utf8').toString('base64');
+}
+
+const decode = (value: unknown): string => Buffer.from(String(value), 'base64').toString('utf8');
+
+/** A webhook with one shared-contacts message. */
+function sharedContacts(contacts: ReadonlyArray<unknown>) {
+  return {
+    object: 'whatsapp_business_account',
+    entry: [
+      {
+        id: WABA,
+        changes: [
+          {
+            field: 'messages',
+            value: {
+              messaging_product: 'whatsapp',
+              metadata: { display_phone_number: DISPLAY, phone_number_id: PHONE_NUMBER_ID },
+              messages: [
+                {
+                  from: USER,
+                  id: 'wamid.contacts2',
+                  timestamp: '1790000005',
+                  type: 'contacts',
+                  contacts,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+describe('scrub: contact vCards', () => {
+  const CONTACT = {
+    name: { formatted_name: 'Sample Contact', first_name: 'Sample', last_name: 'Contact' },
+    phones: [{ phone: CARD_PHONE, wa_id: CARD_WA_ID, type: 'CELL' }],
+    vcard: cardOf('Sample Contact', CARD_PHONE, CARD_WA_ID),
+    origin: 'contact_share',
+  };
+  const ORIGINAL_PARTS = ['Sample', 'Contact', '7700', CARD_WA_ID];
+  const CONTACTS = [...MESSAGES, 0, 'contacts'] as const;
+
+  it('replaces the whole vCard with one that holds only the contact’s placeholders', () => {
+    const out = scrub(sharedContacts([CONTACT]));
+    const vcard = at(out, ...CONTACTS, 0, 'vcard');
+    // The sender's number is the first one seen, so the contact's number is the second.
+    expect(decode(vcard)).toBe(
+      [
+        'BEGIN:VCARD',
+        'VERSION:3.0',
+        `N:;${PLACEHOLDERS.name(1)};;;`,
+        `FN:${PLACEHOLDERS.name(1)}`,
+        `TEL;type=CELL:+${PLACEHOLDERS.phoneNumber(2)}`,
+        'END:VCARD',
+      ].join('\n'),
+    );
+    expect(at(out, ...CONTACTS, 0, 'phones', 0, 'phone')).toBe(`+${PLACEHOLDERS.phoneNumber(2)}`);
+    expect(at(out, ...CONTACTS, 0, 'name', 'formatted_name')).toBe(PLACEHOLDERS.name(1));
+  });
+
+  it('keeps nothing of the original, encoded or decoded', () => {
+    const out = scrub(sharedContacts([CONTACT]));
+    const text = JSON.stringify(out);
+    expect(text).not.toContain(CONTACT.vcard);
+    expect(text).not.toContain(CONTACT.vcard.replace(/=+$/, ''));
+    const decoded = decode(at(out, ...CONTACTS, 0, 'vcard'));
+    for (const part of [...ORIGINAL_PARTS, CARD_PHONE]) {
+      expect(text).not.toContain(part);
+      expect(decoded).not.toContain(part);
+    }
+  });
+
+  it('keeps the contact’s keys, their order, and Meta’s own origin value', () => {
+    const out = scrub(sharedContacts([CONTACT]));
+    const contact = at(out, ...CONTACTS, 0) as Record<string, unknown>;
+    expect(Object.keys(contact)).toEqual(Object.keys(CONTACT));
+    expect(contact.origin).toBe('contact_share');
+    expect(WebhookPayloadSchema.parse(out)).toEqual(out);
+  });
+
+  it('gives the same vCard whatever order the contact’s keys come in', () => {
+    const { vcard, ...rest } = CONTACT;
+    const first = scrub(sharedContacts([{ vcard, ...rest }]));
+    const last = scrub(sharedContacts([{ ...rest, vcard }]));
+    expect(at(first, ...CONTACTS, 0, 'vcard')).toBe(at(last, ...CONTACTS, 0, 'vcard'));
+    expect(at(first, ...CONTACTS, 0, 'vcard')).toBe(
+      at(scrub(sharedContacts([CONTACT])), ...CONTACTS, 0, 'vcard'),
+    );
+  });
+
+  it('gives each contact its own placeholders, and the same ones on every run', () => {
+    const second = {
+      ...CONTACT,
+      name: { formatted_name: 'Second Contact' },
+      phones: [{ phone: '+44 7700 900999', wa_id: '447700900999' }],
+      vcard: cardOf('Second Contact', '+44 7700 900999', '447700900999'),
+    };
+    const out = scrub(sharedContacts([CONTACT, second]));
+    const [a, b] = [0, 1].map((i) => decode(at(out, ...CONTACTS, i, 'vcard')));
+    expect(a).toContain(`FN:${PLACEHOLDERS.name(1)}\n`);
+    expect(b).toBe(
+      [
+        'BEGIN:VCARD',
+        'VERSION:3.0',
+        `N:;${PLACEHOLDERS.name(4)};;;`,
+        `FN:${PLACEHOLDERS.name(4)}`,
+        `TEL;type=CELL:+${PLACEHOLDERS.phoneNumber(3)}`,
+        'END:VCARD',
+      ].join('\n'),
+    );
+    expect(scrub(sharedContacts([CONTACT, second]))).toEqual(out);
+  });
+
+  it('lists a number for every phone the contact has, and none when it has none', () => {
+    const many = {
+      ...CONTACT,
+      phones: [
+        { phone: CARD_PHONE, wa_id: CARD_WA_ID },
+        { wa_id: '447700900999' },
+        { type: 'HOME' },
+      ],
+    };
+    const none = { name: { first_name: 'Sample' }, vcard: CONTACT.vcard };
+    const out = scrub(sharedContacts([many, none]));
+    expect(
+      decode(at(out, ...CONTACTS, 0, 'vcard'))
+        .split('\n')
+        .filter((l) => l.startsWith('TEL')),
+    ).toEqual([
+      `TEL;type=CELL:+${PLACEHOLDERS.phoneNumber(2)}`,
+      `TEL;type=CELL:${PLACEHOLDERS.phoneNumber(3)}`,
+    ]);
+    const bare = decode(at(out, ...CONTACTS, 1, 'vcard'));
+    expect(bare).not.toContain('TEL');
+    expect(bare).toContain(`FN:${PLACEHOLDERS.name(2)}\n`);
+  });
+
+  it('writes the first placeholder name for a contact without a name, and for a vCard outside a contact', () => {
+    const lone = decode(scrub({ vcard: CONTACT.vcard }).vcard);
+    expect(lone).toBe(
+      [
+        'BEGIN:VCARD',
+        'VERSION:3.0',
+        `N:;${PLACEHOLDERS.name(1)};;;`,
+        `FN:${PLACEHOLDERS.name(1)}`,
+        'END:VCARD',
+      ].join('\n'),
+    );
+    const nameless = scrub(sharedContacts([{ vcard: CONTACT.vcard }]));
+    expect(decode(at(nameless, ...CONTACTS, 0, 'vcard'))).toBe(lone);
+    expect(scrub({ vcards: [{ vcard: [CONTACT.vcard] }] })).toEqual({
+      vcards: [{ vcard: [PLACEHOLDERS.vcard(PLACEHOLDERS.name(1), [])] }],
+    });
+  });
+
+  it('leaves a vCard that is not a string as it is', () => {
+    expect(scrub({ vcard: null, other: { vcard: 5 } })).toEqual({
+      vcard: null,
+      other: { vcard: 5 },
+    });
+  });
+
+  it('writes a vCard the leak check accepts', () => {
+    const cleaned = JSON.stringify(scrub(sharedContacts([CONTACT])));
+    expect(findSecrets(cleaned, { MYNA_LIVE_TO: USER })).toEqual([]);
   });
 });
 

@@ -43,6 +43,22 @@ export const PLACEHOLDERS = {
   email: (n: number) => `user${n}@example.invalid`,
   text: (n: number) => `scrubbed text ${n}`,
   token: (n: number) => `scrubbed-${n}`,
+  /**
+   * The vCard Meta sends with a shared contact, rebuilt from placeholders only
+   * and base64-encoded as Meta encodes it.
+   */
+  vcard: (name: string, numbers: ReadonlyArray<string>) =>
+    Buffer.from(
+      [
+        'BEGIN:VCARD',
+        'VERSION:3.0',
+        `N:;${name};;;`,
+        `FN:${name}`,
+        ...numbers.map((number) => `TEL;type=CELL:${number}`),
+        'END:VCARD',
+      ].join('\n'),
+      'utf8',
+    ).toString('base64'),
 } as const;
 
 /**
@@ -72,7 +88,7 @@ type Counter =
   | 'token';
 
 /** Below this length an identifier is replaced only as a whole value, never inside a string. */
-const MIN_SUBSTRING_LENGTH = 6;
+export const MIN_SUBSTRING_LENGTH = 6;
 
 const MEDIA_KEYS = new Set(['image', 'video', 'audio', 'document', 'sticker']);
 const PHONE_KEYS = new Set([
@@ -145,6 +161,11 @@ const TEXT_UNDER: Readonly<Record<string, ReadonlySet<string>>> = {
  * callback data, flow answers and tokens, identity key hashes, conversation and
  * group ids, template ids, and anything shaped like an access token.
  *
+ * A contact's `vcard` repeats its name and numbers inside base64, so it is not
+ * edited: the whole value is replaced by a new vCard that holds only the
+ * placeholders the contact's name and numbers were given, encoded the same way.
+ * Nothing of the original is decoded or kept.
+ *
  * Keys, value types and Meta's enumerated values (`type`, `status`, `field`,
  * `event`, error codes, …) are kept. An identifier found once is also replaced
  * wherever it appears inside another string, such as a number inside an error's
@@ -203,6 +224,8 @@ export function scrub<T>(value: T, secrets: ScrubSecrets = {}): T {
   const scrubString = (node: string, key: string | undefined, parent: ParentInfo): string => {
     for (const match of node.matchAll(WAMID_PATTERN)) counted(match[0], 'wamid');
     if (key === undefined) return node;
+    // Replaced again with the contact's own placeholders once its name and numbers are scrubbed.
+    if (key === 'vcard') return PLACEHOLDERS.vcard(PLACEHOLDERS.name(1), []);
     if (node.startsWith('wamid.')) return identifiers.get(node) ?? node;
     if (PHONE_KEYS.has(key) || key === 'phone') {
       return /\d/.test(node) ? phone(node) : counted(node, 'token');
@@ -278,6 +301,22 @@ export function scrub<T>(value: T, secrets: ScrubSecrets = {}): T {
     return JSON.stringify(leaves(answers, undefined));
   };
 
+  /** A vCard for a contact that has been scrubbed: its placeholder name and numbers. */
+  const contactCard = (contact: Readonly<Record<string, unknown>>): string => {
+    const names: Readonly<Record<string, unknown>> = isRecord(contact.name) ? contact.name : {};
+    const name =
+      [names.formatted_name, names.first_name].find(
+        (candidate): candidate is string => typeof candidate === 'string' && candidate !== '',
+      ) ?? PLACEHOLDERS.name(1);
+    const phones = Array.isArray(contact.phones) ? (contact.phones as unknown[]) : [];
+    const numbers = phones.flatMap((entry) => {
+      if (!isRecord(entry)) return [];
+      const number = typeof entry.phone === 'string' ? entry.phone : entry.wa_id;
+      return typeof number === 'string' && number !== '' ? [number] : [];
+    });
+    return PLACEHOLDERS.vcard(name, numbers);
+  };
+
   const rebuild = (node: unknown, key: string | undefined, parent: ParentInfo): unknown => {
     if (typeof node === 'string') return scrubString(node, key, parent);
     if (typeof node === 'number') {
@@ -288,7 +327,11 @@ export function scrub<T>(value: T, secrets: ScrubSecrets = {}): T {
     if (Array.isArray(node)) return node.map((item) => rebuild(item, key, parent));
     if (typeof node === 'object' && node !== null) {
       const info: ParentInfo = { key, keys: Object.keys(node) };
-      return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, rebuild(v, k, info)]));
+      const rebuilt = Object.fromEntries(
+        Object.entries(node).map(([k, v]) => [k, rebuild(v, k, info)]),
+      );
+      if (typeof rebuilt.vcard === 'string') rebuilt.vcard = contactCard(rebuilt);
+      return rebuilt;
     }
     return node;
   };
@@ -321,6 +364,10 @@ export function scrub<T>(value: T, secrets: ScrubSecrets = {}): T {
 interface ParentInfo {
   readonly key: string | undefined;
   readonly keys: ReadonlyArray<string>;
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function escapeRegExp(text: string): string {

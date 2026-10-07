@@ -1,9 +1,17 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WebhookPayloadSchema } from '@mynakit/cloud-api';
 import { describe, expect, it } from 'vitest';
-import { FIXTURES_DIR, findSecrets, listFixtureFiles, liveVariables } from './support/fixtures.js';
-import { isPlaceholder, scrub } from './support/scrub.js';
+import {
+  FIXTURES_DIR,
+  findSecrets,
+  listFixtureFiles,
+  liveVariables,
+  PHONE_SHAPE,
+  SECRET_SHAPE,
+} from './support/fixtures.js';
+import { isPlaceholder, PLACEHOLDERS, scrub } from './support/scrub.js';
 
 // Recorded webhooks are committed, so none may hold a live credential, a real
 // phone number or id, or anything shaped like an access token or an app secret.
@@ -18,17 +26,12 @@ const TIME_KEYS = new Set([
   'disable_date',
 ]);
 
-/** A run of 10 to 15 digits, with an optional plus, that is not part of a longer token. */
-const PHONE_SHAPE = /(?<![\w+])\+?\d{10,15}(?!\w)/g;
-
-/** 32 hexadecimal digits, the shape of an app secret, and not part of a longer run. */
-const SECRET_SHAPE = /(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])/i;
-
 /**
  * What in `value` must not be committed: any of `secrets` (by name), a string
  * shaped like an access token or an app secret, and a phone-number-shaped value
- * that is not one of the scrubber's placeholders. Each finding is a description
- * and a path, never the value.
+ * that is not one of the scrubber's placeholders, in the string itself or in text
+ * hidden in base64 (see `findSecrets`). Each finding is a description and a path,
+ * never the value.
  */
 function findLeaks(
   value: unknown,
@@ -212,5 +215,153 @@ describe('the leak check', () => {
   it('reports where the value is and never the value', () => {
     const leaks = findLeaks({ from: '15551234567' }, none);
     expect(leaks.join('\n')).not.toContain('15551234567');
+  });
+});
+
+// A shared contact carries a vCard that repeats its name and number inside base64, so
+// a check that reads only plain strings cannot see them.
+describe('the leak check on text hidden in base64', () => {
+  const none = {};
+  // Made-up values: a number in the range reserved for drama, a name, a token shape.
+  const LIVE_NUMBER = '+447700900456';
+  const TOKEN = `EAAfake${'0123456789'.repeat(3)}`;
+  const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
+  const vcardWith = (tel: string) =>
+    [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'N:;Sample Person;;;',
+      'FN:Sample Person',
+      tel,
+      'END:VCARD',
+    ].join('\n');
+
+  function sharedContact(vcard: string) {
+    const payload = privatePayload();
+    const value = payload.entry[0]?.changes[0]?.value as Record<string, unknown>;
+    value.messages = [
+      {
+        from: '15551234567',
+        id: 'wamid.HBgLMTU1NTEyMzQ1NjcVAgASGBQzQTAx',
+        timestamp: '1790000000',
+        type: 'contacts',
+        contacts: [
+          {
+            name: { formatted_name: 'Sample Person' },
+            phones: [{ phone: '+44 7700 900456', wa_id: '447700900456' }],
+            vcard,
+            origin: 'contact_share',
+          },
+        ],
+      },
+    ];
+    return payload;
+  }
+
+  it('finds nothing in a shared contact the scrubber has cleaned, vCard included', () => {
+    const vcard = b64(vcardWith('TEL;type=CELL;waid=447700900456:+44 7700 900456'));
+    const original = sharedContact(vcard);
+    expect(findLeaks(original, none)).toContain(
+      'a phone-number-shaped value in base64 at entry.0.changes.0.value.messages.0.contacts.0.vcard',
+    );
+    const cleaned = scrub(original);
+    expect(findLeaks(cleaned, none)).toEqual([]);
+    expect(findLeaks(cleaned, { MYNA_LIVE_TO: LIVE_NUMBER })).toEqual([]);
+    expect(WebhookPayloadSchema.safeParse(cleaned).success).toBe(true);
+  });
+
+  it('finds a live phone number hidden in base64, as digits after waid= and spaced', () => {
+    const live = { MYNA_LIVE_TO: LIVE_NUMBER };
+    const digits = b64(vcardWith('TEL;type=CELL;waid=447700900456'));
+    expect(findLeaks({ vcard: digits }, live)).toEqual([
+      'MYNA_LIVE_TO in base64 at vcard',
+      'a phone-number-shaped value in base64 at vcard',
+    ]);
+    for (const spelled of ['+44 7700 900456', '+44 (7700) 900-456', '44 7700 900456']) {
+      const spaced = b64(vcardWith(`TEL;type=CELL:${spelled}`));
+      expect(findLeaks({ vcard: spaced }, live)).toContain('MYNA_LIVE_TO in base64 at vcard');
+    }
+    // Without a live value to compare with, the number is still recognised by its shape.
+    const spaced = b64(vcardWith('TEL;type=CELL:+44 7700 900456'));
+    expect(findLeaks({ vcard: spaced }, none)).toEqual([
+      'a phone-number-shaped value in base64 at vcard',
+    ]);
+  });
+
+  it('finds a live token hidden in base64, in the standard and the URL-safe alphabet', () => {
+    const text = `Authorization: Bearer ${TOKEN} >>>???`;
+    const standard = Buffer.from(text).toString('base64');
+    const urlSafe = Buffer.from(text).toString('base64url');
+    expect(standard).toMatch(/[+/]/);
+    expect(urlSafe).toMatch(/[-_]/);
+    const live = { MYNA_LIVE_ACCESS_TOKEN: TOKEN };
+    for (const encoded of [standard, urlSafe, standard.replace(/=+$/, '')]) {
+      expect(findLeaks({ header: encoded }, live)).toEqual([
+        'MYNA_LIVE_ACCESS_TOKEN in base64 at header',
+        'an access-token-shaped string in base64 at header',
+      ]);
+    }
+    expect(findLeaks({ header: standard }, none)).toEqual([
+      'an access-token-shaped string in base64 at header',
+    ]);
+  });
+
+  it('finds a 32-hex-digit string hidden in base64', () => {
+    const secret = '0123456789abcdef'.repeat(2);
+    expect(findLeaks({ note: b64(`secret=${secret}`) }, none)).toEqual([
+      'a 32-hex-digit string in base64 at note',
+    ]);
+  });
+
+  it('reports where the value is and never the value or its encoding', () => {
+    const encoded = b64(vcardWith('TEL;type=CELL;waid=447700900456'));
+    const text = findLeaks({ vcard: encoded }, { MYNA_LIVE_TO: LIVE_NUMBER }).join('\n');
+    for (const value of [encoded, '447700900456', 'Sample Person']) {
+      expect(text).not.toContain(value);
+    }
+  });
+
+  it('accepts the scrubber’s placeholders inside base64, and ordinary short strings', () => {
+    const card = PLACEHOLDERS.vcard(PLACEHOLDERS.name(2), [
+      `+${PLACEHOLDERS.phoneNumber(1)}`,
+      PLACEHOLDERS.phoneNumber(2),
+    ]);
+    expect(
+      findLeaks(
+        {
+          vcard: card,
+          origin: 'contact_share',
+          body: 'scrubbed text 1',
+          name: 'Test User 2',
+          note: 'shorter than sixteen',
+          short: 'QUJDREVGRw==',
+          field: 'whatsapp_business_account',
+          wamid: 'wamid.scrubbed1',
+        },
+        { MYNA_LIVE_TO: LIVE_NUMBER },
+      ),
+    ).toEqual([]);
+    expect(isPlaceholder(PLACEHOLDERS.phoneNumber(1))).toBe(true);
+  });
+
+  it('does not choke on base64 that is binary, such as hashes and random-looking bytes', () => {
+    const bytes = Uint8Array.from({ length: 96 }, (_, i) => (i * 167 + 29) % 256);
+    const hash = createHash('sha256').update('a made-up file');
+    const digest = hash.digest();
+    const values = [
+      Buffer.from(bytes).toString('base64'),
+      Buffer.from(bytes).toString('base64url'),
+      digest.toString('base64'),
+      digest.toString('base64url'),
+      digest.toString('hex'),
+      Buffer.from([
+        0xff, 0xfe, 0xfd, 0xfc, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
+      ]).toString('base64'),
+      'A'.repeat(64),
+      '='.repeat(20),
+      `${'Zm9v'.repeat(8)}=`,
+    ];
+    const live = { MYNA_LIVE_TO: LIVE_NUMBER, MYNA_LIVE_ACCESS_TOKEN: TOKEN };
+    for (const value of values) expect(findLeaks({ value }, live)).toEqual([]);
   });
 });
