@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "method": "GET",
+    "endpoint": "/{media-id}",
+    "graphVersion": "v25.0",
+    "schema": "MediaInfoSchema",
+    "recordedOn": "2026-10-07"
+  },
+  "status": 200,
+  "body": {
+    "id": "300000000000001",
+    "messaging_product": "whatsapp",
+    "url": "https://media.invalid/1",
+    "mime_type": "image/png",
+    "sha256": "a826f119d265b6dc366b910e4319547ae2537055dc3574e9d61ece918aee23db",
+    "file_size": 69
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "meta": {
+    "method": "POST",
+    "endpoint": "/{phone-number-id}/messages",
+    "graphVersion": "v25.0",
+    "schema": "SendMessageResponseSchema",
+    "recordedOn": "2026-10-07"
+  },
+  "status": 200,
+  "body": {
+    "messaging_product": "whatsapp",
+    "contacts": [
+      {
+        "input": "+15550001111",
+        "wa_id": "15550001111"
+      }
+    ],
+    "messages": [
+      {
+        "id": "wamid.scrubbed1"
+      }
+    ]
+  }
+}

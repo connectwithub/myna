@@ -1,0 +1,20 @@
+{
+  "meta": {
+    "method": "GET",
+    "endpoint": "/{phone-number-id}",
+    "graphVersion": "v25.0",
+    "schema": "PhoneNumberInfoSchema",
+    "recordedOn": "2026-10-07"
+  },
+  "status": 200,
+  "body": {
+    "id": "100000000000001",
+    "display_phone_number": "+1 555-000-0000",
+    "verified_name": "Myna Test",
+    "quality_rating": "GREEN",
+    "throughput": {
+      "level": "STANDARD"
+    },
+    "whatsapp_business_manager_messaging_limit": "TIER_250"
+  }
+}

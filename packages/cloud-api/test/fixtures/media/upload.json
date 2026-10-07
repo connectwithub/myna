@@ -1,0 +1,13 @@
+{
+  "meta": {
+    "method": "POST",
+    "endpoint": "/{phone-number-id}/media",
+    "graphVersion": "v25.0",
+    "schema": "UploadMediaResponseSchema",
+    "recordedOn": "2026-10-07"
+  },
+  "status": 200,
+  "body": {
+    "id": "300000000000001"
+  }
+}

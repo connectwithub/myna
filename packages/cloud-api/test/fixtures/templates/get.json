@@ -1,0 +1,44 @@
+{
+  "meta": {
+    "method": "GET",
+    "endpoint": "/{template-id}",
+    "graphVersion": "v25.0",
+    "schema": "MessageTemplateSchema",
+    "recordedOn": "2026-10-07"
+  },
+  "status": 200,
+  "body": {
+    "name": "jaspers_market_image_cta_v1",
+    "parameter_format": "POSITIONAL",
+    "components": [
+      {
+        "type": "HEADER",
+        "format": "IMAGE"
+      },
+      {
+        "type": "BODY",
+        "text": "Free delivery for all online orders with Jasper's Market"
+      },
+      {
+        "type": "FOOTER",
+        "text": "developers.facebook.com"
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Get free delivery",
+            "url": "https://media.invalid/1"
+          }
+        ]
+      }
+    ],
+    "language": "en_US",
+    "status": "APPROVED",
+    "category": "MARKETING",
+    "disable_ios_autofill": false,
+    "is_primary_device_delivery_only": false,
+    "id": "400000000000001"
+  }
+}

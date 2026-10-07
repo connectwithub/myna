@@ -1,0 +1,13 @@
+{
+  "meta": {
+    "method": "DELETE",
+    "endpoint": "/{media-id}",
+    "graphVersion": "v25.0",
+    "schema": "SuccessResponseSchema",
+    "recordedOn": "2026-10-07"
+  },
+  "status": 200,
+  "body": {
+    "success": true
+  }
+}

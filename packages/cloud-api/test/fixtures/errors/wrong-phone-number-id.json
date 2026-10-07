@@ -1,0 +1,20 @@
+{
+  "meta": {
+    "method": "POST",
+    "endpoint": "/{phone-number-id}/messages",
+    "graphVersion": "v25.0",
+    "schema": "MetaErrorResponseSchema",
+    "recordedOn": "2026-10-07",
+    "errorClass": "PermanentError"
+  },
+  "status": 400,
+  "body": {
+    "error": {
+      "message": "Unsupported post request. Object with ID '1' does not exist, cannot be loaded due to missing permissions, or does not support this operation. Please read the Graph API documentation at https://developers.facebook.com/docs/graph-api",
+      "type": "GraphMethodException",
+      "code": 100,
+      "error_subcode": 33,
+      "fbtrace_id": "scrubbed-fbtrace-id"
+    }
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "meta": {
+    "method": "GET",
+    "endpoint": "/{business-account-id}/message_templates",
+    "graphVersion": "v25.0",
+    "schema": "TemplateListPageSchema",
+    "recordedOn": "2026-10-07"
+  },
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "name": "jaspers_market_image_cta_v1",
+        "parameter_format": "POSITIONAL",
+        "components": [
+          {
+            "type": "HEADER",
+            "format": "IMAGE"
+          },
+          {
+            "type": "BODY",
+            "text": "Free delivery for all online orders with Jasper's Market"
+          },
+          {
+            "type": "FOOTER",
+            "text": "developers.facebook.com"
+          },
+          {
+            "type": "BUTTONS",
+            "buttons": [
+              {
+                "type": "URL",
+                "text": "Get free delivery",
+                "url": "https://media.invalid/1"
+              }
+            ]
+          }
+        ],
+        "language": "en_US",
+        "status": "APPROVED",
+        "category": "MARKETING",
+        "disable_ios_autofill": false,
+        "is_primary_device_delivery_only": false,
+        "id": "400000000000001"
+      },
+      {
+        "name": "hello_world",
+        "parameter_format": "POSITIONAL",
+        "components": [
+          {
+            "type": "HEADER",
+            "format": "TEXT",
+            "text": "Hello World"
+          },
+          {
+            "type": "BODY",
+            "text": "Welcome and congratulations!! This message demonstrates your ability to send a WhatsApp message notification from the Cloud API, hosted by Meta. Thank you for taking the time to test with us."
+          },
+          {
+            "type": "FOOTER",
+            "text": "WhatsApp Business Platform sample message"
+          }
+        ],
+        "language": "en_US",
+        "status": "APPROVED",
+        "category": "UTILITY",
+        "disable_ios_autofill": false,
+        "is_primary_device_delivery_only": false,
+        "id": "400000000000002"
+      }
+    ],
+    "paging": {
+      "cursors": {
+        "before": "scrubbed-cursor-1",
+        "after": "scrubbed-cursor-2"
+      },
+      "next": "https://graph.invalid/paging/next"
+    }
+  }
+}

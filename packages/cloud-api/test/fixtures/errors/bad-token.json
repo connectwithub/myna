@@ -1,0 +1,19 @@
+{
+  "meta": {
+    "method": "POST",
+    "endpoint": "/{phone-number-id}/messages",
+    "graphVersion": "v25.0",
+    "schema": "MetaErrorResponseSchema",
+    "recordedOn": "2026-10-07",
+    "errorClass": "AuthError"
+  },
+  "status": 401,
+  "body": {
+    "error": {
+      "message": "Authentication Error",
+      "code": 190,
+      "type": "OAuthException",
+      "fbtrace_id": "scrubbed-fbtrace-id"
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "method": "GET",
+    "endpoint": "/{phone-number-id}/whatsapp_business_profile",
+    "graphVersion": "v25.0",
+    "schema": "BusinessProfileResponseSchema",
+    "recordedOn": "2026-10-07"
+  },
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "messaging_product": "whatsapp",
+        "vertical": "OTHER"
+      }
+    ]
+  }
+}
