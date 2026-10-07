@@ -16,11 +16,17 @@ import {
   type FakeStoredTemplate,
   normalisePhone,
   parseBody,
+  withTemplateFlags,
   zodDetails,
 } from '../src/testing/state.js';
 
 function template(id: string, name = `template_${id}`): FakeStoredTemplate {
   return { id, name, language: 'en_US', status: 'APPROVED', category: 'UTILITY', components: [] };
+}
+
+/** The boolean flags Meta returns on every template, as the fake fills them in. */
+function withFlags(t: FakeStoredTemplate): FakeStoredTemplate {
+  return { ...t, disable_ios_autofill: false, is_primary_device_delivery_only: false };
 }
 
 function config(overrides: Partial<FakeStateConfig> = {}): FakeStateConfig {
@@ -134,6 +140,26 @@ describe('compileRoutes', () => {
   });
 });
 
+describe('withTemplateFlags', () => {
+  it('fills in the two boolean flags as false and keeps every other field', () => {
+    const given = { ...template('400000000000001'), quality_score: { score: 'RED' } };
+    expect(withTemplateFlags(given)).toEqual({
+      ...given,
+      disable_ios_autofill: false,
+      is_primary_device_delivery_only: false,
+    });
+    expect(given).not.toHaveProperty('disable_ios_autofill');
+  });
+
+  it('keeps a flag the template already carries', () => {
+    const flagged = { ...template('400000000000001'), disable_ios_autofill: true };
+    expect(withTemplateFlags(flagged)).toMatchObject({
+      disable_ios_autofill: true,
+      is_primary_device_delivery_only: false,
+    });
+  });
+});
+
 describe('createFakeState', () => {
   it('hands out new ids from the fake id bases, skipping ids in use', () => {
     const { state } = createFakeState(config({ templates: [template('400000000000001')] }));
@@ -216,7 +242,7 @@ describe('createFakeState', () => {
     expect(state.accepted).toEqual([]);
     expect(state.readReceipts).toEqual([]);
     expect(state.media.size).toBe(0);
-    expect(state.templates).toEqual([template('400000000000005')]);
+    expect(state.templates).toEqual([withFlags(template('400000000000005'))]);
     expect(state.phoneNumber).toMatchObject({
       id: FAKE_DEFAULTS.phoneNumberId,
       quality_rating: 'RED',

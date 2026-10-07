@@ -207,6 +207,12 @@ describe('managing templates end to end', () => {
     ],
     review_hints: { tone: 'friendly', levels: [1, 2] },
   });
+  /** The seed as the fake returns it: every field kept, plus the flags Meta puts on every template. */
+  const futureTemplateAnswer = {
+    ...futureTemplate,
+    disable_ios_autofill: false,
+    is_primary_device_delivery_only: false,
+  };
   const english = seed(2, { name: 'welcome' });
   const spanish = seed(3, { name: 'welcome', language: 'es' });
 
@@ -254,13 +260,53 @@ describe('managing templates end to end', () => {
   it('reads a template with unknown component and button fields unchanged', async () => {
     const got = await wa.templates.get(futureTemplate.id);
 
-    expect(got).toEqual(futureTemplate);
+    expect(got).toEqual(futureTemplateAnswer);
     expect(graph.requests[0]).toMatchObject({ method: 'GET', path: `/v25.0/${futureTemplate.id}` });
   });
 
   it('lists a template with unknown fields unchanged', async () => {
     const listed = await collect(wa.templates.list({ name: 'future_offer' }));
-    expect(listed).toEqual([futureTemplate]);
+    expect(listed).toEqual([futureTemplateAnswer]);
+  });
+
+  it('returns the two boolean flags on every template, false unless a seed sets them', async () => {
+    const other = await startFakeGraphApi({
+      templates: [
+        seed(8, { name: 'plain' }),
+        seed(9, {
+          name: 'flagged',
+          disable_ios_autofill: true,
+          is_primary_device_delivery_only: true,
+        }),
+      ],
+    });
+    try {
+      const client = clientFor(other);
+      const flagsOf = (t: MessageTemplate) => [
+        t.name,
+        t.disable_ios_autofill,
+        t.is_primary_device_delivery_only,
+      ];
+      expect((await collect(client.templates.list())).map(flagsOf)).toEqual([
+        ['plain', false, false],
+        ['flagged', true, true],
+      ]);
+
+      const created = await client.templates.create({
+        name: 'order_shipped',
+        language: 'en_US',
+        category: 'UTILITY',
+        components: [{ type: 'BODY', text: 'Shipped' }],
+      });
+      expect(flagsOf(await client.templates.get(created.id))).toEqual([
+        'order_shipped',
+        false,
+        false,
+      ]);
+      expect(created).toEqual({ id: expect.any(String), status: 'PENDING', category: 'UTILITY' });
+    } finally {
+      await other.close();
+    }
   });
 
   it('answers an unknown template id with PermanentError 100/33', async () => {
@@ -376,7 +422,7 @@ describe('managing templates end to end', () => {
       status: 'APPROVED',
     });
     expect(await wa.templates.get(futureTemplate.id)).toEqual({
-      ...futureTemplate,
+      ...futureTemplateAnswer,
       category: 'MARKETING',
       components,
     });

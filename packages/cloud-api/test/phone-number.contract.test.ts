@@ -37,13 +37,17 @@ const PROFILE_SEED: Record<string, unknown> = {
 const keysOf = (value: unknown): string[] =>
   typeof value === 'object' && value !== null ? Object.keys(value).sort() : [];
 
-/** A profile seed with a value for each field the recorded body's profile holds. */
+/**
+ * A profile seed that makes the fake hold the fields the recorded body's profile
+ * holds and no others. Meta leaves a field it has no value for out of the answer, and
+ * the fake merges its seed over default values, so a field the recording lacks is
+ * seeded as `undefined`, which JSON leaves out.
+ */
 function profileSeedFor(body: unknown): Record<string, unknown> {
   const recorded = (body as { data?: unknown[] }).data?.[0];
+  const held = new Set(keysOf(recorded));
   return Object.fromEntries(
-    keysOf(recorded)
-      .filter((key) => key in PROFILE_SEED)
-      .map((key) => [key, PROFILE_SEED[key]]),
+    Object.entries(PROFILE_SEED).map(([key, value]) => [key, held.has(key) ? value : undefined]),
   );
 }
 

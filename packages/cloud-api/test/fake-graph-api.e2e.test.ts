@@ -134,13 +134,19 @@ describe('fake Graph API router', () => {
   });
 
   it('starts with the seeded templates, copied, and restores them on reset', async () => {
-    expect(graph.templates).toEqual(seed);
+    // Meta returns two boolean flags on every template; the fake fills them in as false.
+    const held = seed.map((t) => ({
+      ...t,
+      disable_ios_autofill: false,
+      is_primary_device_delivery_only: false,
+    }));
+    expect(graph.templates).toEqual(held);
     expect(graph.templates[0]).not.toBe(seed[0]);
 
     (graph.templates as FakeStoredTemplate[]).length = 0;
     await call('/v25.0/1');
     graph.reset();
-    expect(graph.templates).toEqual(seed);
+    expect(graph.templates).toEqual(held);
     expect(graph.requests).toEqual([]);
     expect(graph.accepted).toEqual([]);
     expect(graph.readReceipts).toEqual([]);

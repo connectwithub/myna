@@ -6,6 +6,7 @@ import {
   sendInvalidParameter,
   sendJson,
   sendUnsupported,
+  withTemplateFlags,
   zodDetails,
 } from '../state.js';
 
@@ -103,12 +104,12 @@ function create({ state, req, res }: FakeContext): void {
   }
 
   const id = state.newObjectId('template');
-  const template: FakeStoredTemplate = {
+  const template = withTemplateFlags({
     ...structuredClone(parsed.data),
     id,
     status: 'PENDING',
     parameter_format: (parsed.data.parameter_format ?? 'POSITIONAL').toUpperCase(),
-  };
+  });
   // A request option, not part of the stored template.
   delete template.allow_category_change;
   state.templates.push(template);

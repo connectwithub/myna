@@ -219,6 +219,10 @@ export const MessageTemplateSchema = z.looseObject({
   parameter_format: z.string().optional(),
   /** Header, body, footer and buttons, as Meta stores them. */
   components: z.array(TemplateComponentSchema),
+  /** On every template Meta returns at Graph v25.0, `false` in the recordings; Myna does not act on it. */
+  disable_ios_autofill: z.boolean().optional(),
+  /** On every template Meta returns at Graph v25.0, `false` in the recordings; Myna does not act on it. */
+  is_primary_device_delivery_only: z.boolean().optional(),
 });
 
 /**

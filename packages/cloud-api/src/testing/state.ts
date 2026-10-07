@@ -99,8 +99,22 @@ export interface FakeStoredTemplate {
   category: string;
   /** Components in Meta's format, e.g. `{ type: 'BODY', text: 'Hi {{1}}' }`. */
   components: Array<Record<string, unknown>>;
+  /** Returned on every template, as Meta does. `false` unless the template says otherwise. */
+  disable_ios_autofill?: boolean;
+  /** Returned on every template, as Meta does. `false` unless the template says otherwise. */
+  is_primary_device_delivery_only?: boolean;
   /** Any other field, returned as stored. */
   [field: string]: unknown;
+}
+
+/**
+ * A template with the boolean fields Meta returns on every template filled in as
+ * `false`, unless the template already carries them. Every template the fake
+ * stores, seeded or created, goes through this, so reads and list pages need no
+ * further handling.
+ */
+export function withTemplateFlags(template: FakeStoredTemplate): FakeStoredTemplate {
+  return { disable_ios_autofill: false, is_primary_device_delivery_only: false, ...template };
 }
 
 /** Everything handlers share. Fields without `readonly` may be replaced wholesale. */
@@ -197,7 +211,7 @@ export const OBJECT_PARAMS: Readonly<Record<string, (id: string, state: FakeStat
 
 /** Build the state for one fake, plus the function that restores it for `reset()`. */
 export function createFakeState(config: FakeStateConfig): { state: FakeState; reset: () => void } {
-  const seed = config.templates.map((t) => structuredClone(t));
+  const seed = config.templates.map((t) => withTemplateFlags(structuredClone(t)));
   const phoneNumberSeed = structuredClone(config.phoneNumber);
   const businessProfileSeed = structuredClone(config.businessProfile);
   const phoneNumber = (): Record<string, unknown> => ({

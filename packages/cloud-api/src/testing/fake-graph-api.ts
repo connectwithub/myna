@@ -30,7 +30,11 @@ export interface FakeGraphApiOptions {
    * error 131030. Omit to accept any recipient.
    */
   allowedRecipients?: ReadonlyArray<string>;
-  /** Templates the business account starts with (and returns to on `reset()`), in list order. */
+  /**
+   * Templates the business account starts with (and returns to on `reset()`), in
+   * list order. `disable_ios_autofill` and `is_primary_device_delivery_only`, which
+   * Meta returns on every template, are `false` unless a template sets them.
+   */
   templates?: ReadonlyArray<FakeStoredTemplate>;
   /**
    * Fields of the phone number record, in Meta's field names, merged over the

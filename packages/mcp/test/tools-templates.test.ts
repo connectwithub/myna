@@ -154,7 +154,11 @@ describe('get_template', () => {
     const seed = DRY_RUN_TEMPLATES[2];
     const outcome = await call(harness, 'get_template', { id: seed?.id });
     expect(outcome.isError, outcome.summary).toBe(false);
-    expect(outcome.structured).toEqual({ mode: 'dry_run', template: seed });
+    // The fake returns the two flags Meta sets on every template.
+    expect(outcome.structured).toEqual({
+      mode: 'dry_run',
+      template: { ...seed, disable_ios_autofill: false, is_primary_device_delivery_only: false },
+    });
     expect(outcome.summary).toContain('seasonal_offer (en_US) is APPROVED, category MARKETING');
   });
 
