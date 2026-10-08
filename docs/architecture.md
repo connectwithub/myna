@@ -108,3 +108,7 @@ Wired together, a send to the fake produces a `wamid`, and the simulator then em
 ## Versioning the Graph API
 
 The client pins a default Graph API version (`DEFAULT_GRAPH_API_VERSION`) and accepts an override. Moving the default is a deliberate change with a changeset, done after the contract fixtures pass on the new version.
+
+## Docs and releases
+
+Each package README holds a sixty-second example and the narrative for that package, and the test suite runs those examples, so they stay true to the code. The API reference is generated: TypeDoc reads the four packages, `docs.yml` builds it on every push to `main`, and it is deployed to GitHub Pages once the repository is public ([ADR 0009](adr/0009-api-docs-and-release-process.md)). Releases are manual. The maintainer cuts a version locally with `pnpm changeset version`, and a manually dispatched `release.yml` publishes every package that has a new version, with provenance. [Releasing](releasing.md) has the steps.

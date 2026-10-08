@@ -4,12 +4,23 @@
   "entryPoints": ["packages/*"],
   "out": "docs/api",
   "name": "Myna",
+  "projectDocuments": [
+    "docs/*.md",
+    "docs/adr/*.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "CODE_OF_CONDUCT.md"
+  ],
+  "navigationLinks": {
+    "GitHub": "https://github.com/connectwithub/myna"
+  },
   "packagesRequiringDocumentation": [
     "@mynakit/cloud-api",
     "@mynakit/webhooks",
     "@mynakit/campaigns",
     "@mynakit/mcp"
   ],
+  "treatWarningsAsErrors": true,
   "validation": {
     "notExported": true,
     "invalidLink": true,

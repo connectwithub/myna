@@ -1,0 +1,53 @@
+# API reference. TypeDoc builds it from the packages' built declarations on every push to
+# main, so a change that stops it building shows up at once. It is deployed to GitHub Pages
+# only once the repository is public: the deploy job is skipped while it is private.
+#
+# Before the first deploy, enable Pages in the repository settings (Settings > Pages) and
+# choose "GitHub Actions" as the source.
+
+name: Docs
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # TypeDoc reads each package's entry points from the exports in its package.json,
+      # which point at dist/, so the packages are built first.
+      - run: pnpm build
+      - run: pnpm docs:api
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/api
+
+  deploy:
+    needs: build
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/configure-pages@v6
+      - id: deployment
+        uses: actions/deploy-pages@v5

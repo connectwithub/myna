@@ -12,5 +12,6 @@ Decisions a contributor could reasonably question, in [MADR](https://adr.github.
 | [0006](0006-webhook-router-and-dedupe.md) | Verify raw bytes, claim event keys before dispatch, answer within a time budget | accepted |
 | [0007](0007-one-job-per-recipient.md) | Enqueue one job per recipient, in batches | accepted |
 | [0008](0008-mcp-safety-model.md) | Guard the MCP server with explicit recipients, an allow list and a dry run | accepted |
+| [0009](0009-api-docs-and-release-process.md) | Publish the API reference from TypeDoc and release by hand | accepted |
 
 New record: copy the newest one, take the next number, keep the title an imperative phrase.

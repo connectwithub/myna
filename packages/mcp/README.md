@@ -4,7 +4,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for one Whats
 
 ```bash
 pnpm add -g @mynakit/mcp   # the myna-mcp command, for an MCP client to start
-pnpm add @mynakit/mcp      # createMynaMcpServer, to embed the server in your own program
+pnpm add @mynakit/mcp @mynakit/cloud-api   # createMynaMcpServer, to embed the server in your own program
 ```
 
 Requires Node 22 or later. ESM only. The runtime dependencies are `@mynakit/cloud-api`, `@mynakit/webhooks`, the MCP SDK's server packages and `zod`.

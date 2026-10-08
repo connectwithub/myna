@@ -3,7 +3,7 @@
 A framework-free router for the WhatsApp Cloud API's webhooks: it answers Meta's handshake, verifies the signature over the raw bytes, splits every payload into typed events, drops redeliveries per event and calls your handlers. A simulator in the same package builds signed, realistic payloads, turns sends to the fake Graph API into status webhooks and replays recorded traffic, so handlers are tested without a Meta account.
 
 ```bash
-pnpm add @mynakit/webhooks
+pnpm add @mynakit/webhooks @mynakit/cloud-api
 ```
 
 Requires Node 22 or later. ESM only. The only runtime dependency is `@mynakit/cloud-api`.
