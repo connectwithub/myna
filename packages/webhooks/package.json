@@ -3,6 +3,24 @@
   "version": "0.0.0",
   "description": "WhatsApp Cloud API webhooks: a framework-free router with signature checks, typed events and deduplicated dispatch, and a webhook simulator",
   "license": "MIT",
+  "author": "Udbhav Bharti",
+  "homepage": "https://github.com/connectwithub/myna/tree/main/packages/webhooks#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/connectwithub/myna.git",
+    "directory": "packages/webhooks"
+  },
+  "bugs": {
+    "url": "https://github.com/connectwithub/myna/issues"
+  },
+  "keywords": [
+    "whatsapp",
+    "whatsapp-cloud-api",
+    "meta",
+    "graph-api",
+    "typescript",
+    "webhooks"
+  ],
   "type": "module",
   "sideEffects": false,
   "engines": {
@@ -24,24 +42,14 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsup && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@mynakit/cloud-api": "workspace:^"
-  },
-  "keywords": [
-    "whatsapp",
-    "whatsapp-cloud-api",
-    "meta",
-    "graph-api",
-    "typescript",
-    "webhooks"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/connectwithub/myna.git",
-    "directory": "packages/webhooks"
   }
 }

@@ -3,6 +3,26 @@
   "version": "0.0.0",
   "description": "A Model Context Protocol server for one WhatsApp development number: typed send, template, media and account tools, simulated webhooks, a doctor check and a dry run, safe by default",
   "license": "MIT",
+  "author": "Udbhav Bharti",
+  "homepage": "https://github.com/connectwithub/myna/tree/main/packages/mcp#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/connectwithub/myna.git",
+    "directory": "packages/mcp"
+  },
+  "bugs": {
+    "url": "https://github.com/connectwithub/myna/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "whatsapp",
+    "whatsapp-cloud-api",
+    "meta",
+    "graph-api",
+    "typescript"
+  ],
   "type": "module",
   "sideEffects": false,
   "engines": {
@@ -20,6 +40,9 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsup && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit"
@@ -33,20 +56,5 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.2.0"
-  },
-  "keywords": [
-    "mcp",
-    "model-context-protocol",
-    "mcp-server",
-    "whatsapp",
-    "whatsapp-cloud-api",
-    "meta",
-    "graph-api",
-    "typescript"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/connectwithub/myna.git",
-    "directory": "packages/mcp"
   }
 }

@@ -1,0 +1,74 @@
+# Publishes the packages to npm. This workflow never runs by itself: a maintainer starts it
+# by hand from the Actions tab, after the version bump has been committed to main (see
+# docs/releasing.md for the whole routine).
+#
+# Two guards keep a slip from publishing anything:
+#   1. The repository must be public. On a private repository the job is skipped, so a
+#      dispatch before the project is opened up does nothing.
+#   2. The `confirm` input must be the word "publish". Anything else skips the job.
+#
+# The workflow only publishes what the version commit already contains; it does not run
+# `changeset version`. Packages whose version is already on npm are skipped by Changesets,
+# so running it twice is safe.
+
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: type publish to confirm
+        required: true
+        type: string
+
+permissions:
+  contents: write # push the version tags
+  id-token: write # npm provenance
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event.repository.private == false && github.event.inputs.confirm == 'publish'
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # Redis-backed tests (*.redis.test.ts) run only when this is set.
+      MYNA_REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          # Writes the .npmrc that reads NODE_AUTH_TOKEN in the publish step.
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm lint:pkg
+      - run: pnpm smoke
+      - run: pnpm test --project unit
+        env:
+          # Tests that run a built CLI (dist/cli.js) fail instead of skipping without one.
+          MYNA_REQUIRE_BUILD: '1'
+      - run: pnpm changeset publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: true
+      - name: Push the version tags
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git push origin --tags

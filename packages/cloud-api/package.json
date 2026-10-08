@@ -3,6 +3,23 @@
   "version": "0.0.0",
   "description": "Typed client for the WhatsApp Cloud API: messages, templates, media, webhooks types and typed errors",
   "license": "MIT",
+  "author": "Udbhav Bharti",
+  "homepage": "https://github.com/connectwithub/myna/tree/main/packages/cloud-api#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/connectwithub/myna.git",
+    "directory": "packages/cloud-api"
+  },
+  "bugs": {
+    "url": "https://github.com/connectwithub/myna/issues"
+  },
+  "keywords": [
+    "whatsapp",
+    "whatsapp-cloud-api",
+    "meta",
+    "graph-api",
+    "typescript"
+  ],
   "type": "module",
   "sideEffects": false,
   "engines": {
@@ -21,23 +38,14 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsup && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "zod": "^4.6.5"
-  },
-  "keywords": [
-    "whatsapp",
-    "whatsapp-cloud-api",
-    "meta",
-    "graph-api",
-    "typescript"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/connectwithub/myna.git",
-    "directory": "packages/cloud-api"
   }
 }

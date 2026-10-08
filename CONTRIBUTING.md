@@ -18,6 +18,8 @@ pnpm test
 | `pnpm lint` | Biome lint and format check (`pnpm format` to fix) |
 | `pnpm typecheck` | `tsc --noEmit` in every package |
 | `pnpm build` | Build every package |
+| `pnpm lint:pkg` | publint and Are the Types Wrong? on every built package |
+| `pnpm smoke` | Install the packed tarballs into a scratch project and use them (after `pnpm build`) |
 | `pnpm test:live` | Tests against a real test number; see below |
 | `pnpm docs:api` | API reference into `docs/api/` |
 
@@ -44,3 +46,7 @@ pnpm test:live
 ## Recorded fixtures
 
 Contract fixtures are real responses from a test number. Before committing one, replace phone numbers, ids, names and tokens with obviously fake values (`15550001111`, `wamid.TEST…`).
+
+## Releases
+
+Maintainers cut releases from `main`: a local version bump, then a manually started workflow that publishes to npm. The steps are in [docs/releasing.md](docs/releasing.md). `pnpm lint:pkg` (publint and Are the Types Wrong? on every package) and `pnpm smoke` (installs the packed tarballs into a scratch project and uses them) run in CI and are worth running after a change to a package's `exports`, `files` or `bin`.

@@ -3,6 +3,24 @@
   "version": "0.0.0",
   "description": "Send one WhatsApp template to a large audience from any number of instances: per-recipient jobs on BullMQ, shared rate limits, error-driven retries, pause, resume and cancel, and progress from status webhooks",
   "license": "MIT",
+  "author": "Udbhav Bharti",
+  "homepage": "https://github.com/connectwithub/myna/tree/main/packages/campaigns#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/connectwithub/myna.git",
+    "directory": "packages/campaigns"
+  },
+  "bugs": {
+    "url": "https://github.com/connectwithub/myna/issues"
+  },
+  "keywords": [
+    "whatsapp",
+    "whatsapp-cloud-api",
+    "meta",
+    "campaigns",
+    "bullmq",
+    "typescript"
+  ],
   "type": "module",
   "sideEffects": false,
   "engines": {
@@ -17,6 +35,9 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsup && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit"
@@ -31,18 +52,5 @@
   },
   "devDependencies": {
     "ioredis": "^5.11.1"
-  },
-  "keywords": [
-    "whatsapp",
-    "whatsapp-cloud-api",
-    "meta",
-    "campaigns",
-    "bullmq",
-    "typescript"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/connectwithub/myna.git",
-    "directory": "packages/campaigns"
   }
 }
