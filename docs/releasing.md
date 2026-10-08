@@ -123,7 +123,7 @@ The steps below are needed once, before the first run of the Release workflow, a
 
 2. The repository must be public. The workflow skips every run while it is private.
 
-3. Create an npm access token that can publish packages in the `@mynakit` scope, limited to that scope, and store it as the repository secret `NPM_TOKEN` (Settings, Secrets and variables, Actions). The workflow reads it only in the publish step.
+3. On release day, create a granular npm access token with read and write access to packages, limited to the `@mynakit` scope, with "bypass two-factor authentication" allowed (the workflow cannot type a code) and an expiry of a few days, and store it as the repository secret `NPM_TOKEN` (Settings, Secrets and variables, Actions). The workflow reads it only in the publish step. npm is phasing out tokens that bypass two-factor authentication for publishing, so this token is for the first release only; step 5 replaces it.
 
 4. The first release publishes `0.1.0` of each package, from the changesets already in `.changeset/`.
 
