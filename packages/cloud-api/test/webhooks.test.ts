@@ -771,6 +771,49 @@ describe('users named by a business-scoped user id', () => {
   });
 });
 
+describe('fields Meta sends on media objects and contact cards', () => {
+  type Documented<T extends 'image' | 'video' | 'audio' | 'document' | 'sticker' | 'contacts'> =
+    Extract<InboundMessage, { type: T }>;
+  const envelope = { from: USER, id: WAMID, timestamp: '1' };
+
+  it('keep the short-lived url of an inbound media object', () => {
+    const url = 'https://media.example.invalid/1';
+    const message = { ...envelope, type: 'image', image: { ...MEDIA, url } };
+    const parsed = InboundMessageSchema.parse(message) as Documented<'image'>;
+    expect(parsed.image.url).toBe(url);
+    expect(parsed).toEqual(message);
+  });
+
+  it('type the url of every kind of media message as an optional string', () => {
+    expectTypeOf<Documented<'image'>['image']['url']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Documented<'video'>['video']['url']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Documented<'audio'>['audio']['url']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Documented<'document'>['document']['url']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Documented<'sticker'>['sticker']['url']>().toEqualTypeOf<string | undefined>();
+  });
+
+  it('keep the vcard and origin of a contact card, leaving its phones as they are', () => {
+    const vcard = Buffer.from(
+      'BEGIN:VCARD\nVERSION:3.0\nFN:Test User\nTEL;type=CELL:+15550001111\nEND:VCARD',
+    ).toString('base64');
+    const phones = [{ phone: '+1 555 000 1111', wa_id: USER, type: 'CELL' }];
+    const card = { name: { formatted_name: 'Test User' }, phones, vcard, origin: 'other' };
+    const message = { ...envelope, type: 'contacts', contacts: [card] };
+    const parsed = InboundMessageSchema.parse(message) as Documented<'contacts'>;
+    const [parsedCard] = parsed.contacts;
+    expect(parsedCard?.vcard).toBe(vcard);
+    expect(parsedCard?.origin).toBe('other');
+    expect(parsedCard?.phones).toEqual(phones);
+    expect(parsed).toEqual(message);
+  });
+
+  it('type the vcard and origin of a contact card as optional strings', () => {
+    type Card = Documented<'contacts'>['contacts'][number];
+    expectTypeOf<Card['vcard']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<Card['origin']>().toEqualTypeOf<string | undefined>();
+  });
+});
+
 describe('InboundMessage', () => {
   it('narrows to a documented type with Extract', () => {
     type Image = Extract<InboundMessage, { type: 'image' }>;

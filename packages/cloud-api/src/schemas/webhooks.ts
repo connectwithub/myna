@@ -379,7 +379,7 @@ const inboundMedia = {
   mime_type: z.string().optional(),
   /** SHA-256 of the file. */
   sha256: z.string().optional(),
-  /** A download URL, valid for a few minutes, on payloads that carry one. */
+  /** A short-lived download URL. `MediaApi.get(id)` remains the documented way to fetch media. */
   url: z.string().optional(),
 };
 
@@ -549,6 +549,13 @@ const InboundContactsSchema = z.looseObject({
       org: z.looseObject({}).optional(),
       /** Birthday, `YYYY-MM-DD`. */
       birthday: z.string().optional(),
+      /**
+       * The contact in vCard form, base64-encoded. It repeats the name and numbers of the card
+       * and is personal data like the rest of it.
+       */
+      vcard: z.string().optional(),
+      /** Sent by Meta; the value is not documented. */
+      origin: z.string().optional(),
     }),
   ),
 });
