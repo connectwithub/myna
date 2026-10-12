@@ -73,7 +73,7 @@ export async function main(
     if (inbound.status !== 200) throw new Error(`The endpoint answered ${inbound.status}`);
 
     const echoed = await firstEcho(echo.echoes);
-    log(`Inbound text from ${echoed.from}: "${echoed.text}" (${echoed.inboundId})`);
+    log(`Inbound text from ${echoed.user}: "${echoed.text}" (${echoed.inboundId})`);
     log(`Reply message id: ${echoed.replyId}`);
 
     // Meta reports sent, delivered and read as status webhooks; the loop makes them

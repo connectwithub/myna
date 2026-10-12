@@ -1,11 +1,13 @@
 /**
  * A webhook endpoint that echoes every inbound text: it marks the message read
- * and replies with the same text, quoting the message it answers. It also
- * follows the status of each reply, the way an application tracks its sends.
+ * and replies with the same text, quoting the message it answers. It answers
+ * the sender by phone number or by business-scoped user id, whichever Meta
+ * gives, and follows the status of each reply, the way an application tracks
+ * its sends.
  */
 import { createServer, type Server } from 'node:http';
 import type { CloudApiClient, DeliveryStatus } from '@mynakit/cloud-api';
-import { nextStatus, toNodeListener, WebhookRouter } from '@mynakit/webhooks';
+import { nextStatus, sendTargetOf, toNodeListener, WebhookRouter } from '@mynakit/webhooks';
 
 /** The path the endpoint answers on; every other path gets 404. */
 export const WEBHOOK_PATH = '/webhook';
@@ -26,8 +28,8 @@ export interface EchoServerOptions {
 export interface Echo {
   /** The inbound message's id. */
   readonly inboundId: string;
-  /** Who sent it. */
-  readonly from: string;
+  /** Who sent it: `event.user.key`, the business-scoped user id when Meta sent one, else the phone number. */
+  readonly user: string;
   /** What they wrote. */
   readonly text: string;
   /** The reply's message id. */
@@ -46,7 +48,8 @@ export interface EchoServer {
 
 /**
  * Build the echo endpoint. On `message.text` it marks the message read, then
- * replies with `sendText`, quoting it and echoing the text. Status webhooks are
+ * replies with `sendText` to `sendTargetOf(event.user)`, quoting the message and
+ * echoing the text. Status webhooks are
  * folded with `nextStatus`, so a late `sent` never overwrites `read`, and each
  * change is logged.
  */
@@ -66,25 +69,28 @@ export function createEchoServer(options: EchoServerOptions): EchoServer {
   });
 
   router.on('message.text', async (event) => {
-    if (event.from === undefined) {
-      // A user with a username may share no phone number, and the client sends to numbers only.
-      log(`${event.messageId} has no phone number to answer; skipped`);
+    const { user } = event;
+    if (user === undefined) {
+      // Meta names every sender by a user id or a phone number; this is a malformed message.
+      log(`${event.messageId} names no sender; skipped`);
       return;
     }
     await client.messages.markRead({ messageId: event.messageId });
     log(`marked ${event.messageId} read`);
+    // `to` when the phone number is known, else `recipient`: a user with a username
+    // may share no phone number, and the business-scoped user id still reaches them.
     const reply = await client.messages.sendText({
-      to: event.from,
+      ...sendTargetOf(user),
       body: `You said: ${event.text}`,
       replyTo: event.messageId,
     });
     echoes.push({
       inboundId: event.messageId,
-      from: event.from,
+      user: user.key,
       text: event.text,
       replyId: reply.id,
     });
-    log(`replied to ${event.messageId} with ${reply.id}`);
+    log(`replied to ${user.key} (${event.messageId}) with ${reply.id}`);
   });
 
   router.on('status', (event) => {

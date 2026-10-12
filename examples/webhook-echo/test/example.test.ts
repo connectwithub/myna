@@ -22,7 +22,7 @@ describe('the start script', () => {
     expect(summary.quoted).toBe(true);
 
     expect(lines).toContain(
-      `Inbound text from ${summary.echo.from}: "Hello, echo!" (${summary.echo.inboundId})`,
+      `Inbound text from ${summary.echo.user}: "Hello, echo!" (${summary.echo.inboundId})`,
     );
     expect(lines).toContain(`Reply message id: ${summary.echo.replyId}`);
     expect(lines).toContain('Reply status: read');
@@ -33,6 +33,7 @@ describe('createEchoServer', () => {
   const secret = 'echo-test-secret';
   let graph: FakeGraphApi | undefined;
   let echo: EchoServer | undefined;
+  let lines: string[] = [];
   afterEach(async () => {
     echo?.server.closeAllConnections();
     echo?.server.close();
@@ -43,19 +44,25 @@ describe('createEchoServer', () => {
 
   async function start(): Promise<{ url: string; graph: FakeGraphApi; echo: EchoServer }> {
     graph = await startFakeGraphApi();
+    lines = [];
     const client = new CloudApiClient({
       accessToken: graph.accessToken,
       phoneNumberId: graph.phoneNumberId,
       baseUrl: graph.baseUrl,
     });
-    echo = createEchoServer({ client, appSecret: secret, verifyToken: 'verify', log: () => {} });
+    echo = createEchoServer({
+      client,
+      appSecret: secret,
+      verifyToken: 'verify',
+      log: (line) => lines.push(line),
+    });
     echo.server.listen(0, '127.0.0.1');
     await once(echo.server, 'listening');
     const { port } = echo.server.address() as AddressInfo;
     return { url: `http://127.0.0.1:${port}${WEBHOOK_PATH}`, graph, echo };
   }
 
-  it('replies to the sender, quoting the message and echoing its text', async () => {
+  it('replies to a sender with a phone number by that number, quoting the message', async () => {
     const { url, graph, echo } = await start();
     const sim = new WebhookSimulator({ appSecret: secret });
     const result = await sim.deliver(
@@ -73,6 +80,43 @@ describe('createEchoServer', () => {
       text: { body: 'You said: ping' },
       context: { message_id: inboundId },
     });
+    expect(graph.accepted[0]?.payload).not.toHaveProperty('recipient');
+  });
+
+  it('keeps the user under the business-scoped user id and still sends to the phone number', async () => {
+    const { url, graph, echo } = await start();
+    const sim = new WebhookSimulator({ appSecret: secret });
+    const both = sim.build('message.text', {
+      body: 'both',
+      from: '15550002222',
+      fromUserId: 'US.1234567890',
+    });
+    expect((await sim.deliver(url, both)).status).toBe(200);
+    expect(echo.echoes[0]?.user).toBe('US.1234567890');
+    expect(graph.accepted[0]?.payload).toMatchObject({ to: '15550002222' });
+    expect(graph.accepted[0]?.payload).not.toHaveProperty('recipient');
+  });
+
+  it('replies to a sender with no phone number by business-scoped user id', async () => {
+    const { url, graph, echo } = await start();
+    const sim = new WebhookSimulator({ appSecret: secret });
+    const hidden = sim.build('message.text', {
+      body: 'hello',
+      from: null,
+      fromUserId: 'US.1234567890',
+    });
+    expect((await sim.deliver(url, hidden)).status).toBe(200);
+
+    expect(graph.readReceipts).toHaveLength(1);
+    expect(graph.accepted).toHaveLength(1);
+    expect(graph.accepted[0]?.payload).toMatchObject({
+      recipient: 'US.1234567890',
+      type: 'text',
+      text: { body: 'You said: hello' },
+      context: { message_id: echo.echoes[0]?.inboundId },
+    });
+    expect(graph.accepted[0]?.payload).not.toHaveProperty('to');
+    expect(echo.echoes[0]?.user).toBe('US.1234567890');
   });
 
   it('refuses a webhook signed with another secret, and replies to nothing', async () => {
@@ -84,13 +128,19 @@ describe('createEchoServer', () => {
     expect(graph.readReceipts).toHaveLength(0);
   });
 
-  it('skips a sender with no phone number', async () => {
+  it('skips a message that names no sender', async () => {
     const { url, graph, echo } = await start();
     const sim = new WebhookSimulator({ appSecret: secret });
-    const hidden = sim.build('message.text', { from: null, fromUserId: 'US.1234567890' });
-    expect((await sim.deliver(url, hidden)).status).toBe(200);
+    const payload = sim.build('message.text', { body: 'nobody' });
+    const value = payload.entry[0]?.changes[0]?.value as Record<string, unknown>;
+    const [message] = value.messages as Array<Record<string, unknown>>;
+    delete message?.from;
+    delete message?.from_user_id;
+    delete value.contacts;
+    expect((await sim.deliver(url, payload)).status).toBe(200);
     expect(graph.accepted).toHaveLength(0);
     expect(echo.echoes).toHaveLength(0);
+    expect(lines.some((line) => line.includes('names no sender'))).toBe(true);
   });
 
   it('folds statuses so a late sent never overwrites read', async () => {

@@ -13,5 +13,6 @@ Decisions a contributor could reasonably question, in [MADR](https://adr.github.
 | [0007](0007-one-job-per-recipient.md) | Enqueue one job per recipient, in batches | accepted |
 | [0008](0008-mcp-safety-model.md) | Guard the MCP server with explicit recipients, an allow list and a dry run | accepted |
 | [0009](0009-api-docs-and-release-process.md) | Publish the API reference from TypeDoc and release by hand | accepted |
+| [0010](0010-identify-users-by-business-scoped-user-id.md) | Identify users by business-scoped user id, phone number as fallback | accepted |
 
 New record: copy the newest one, take the next number, keep the title an imperative phrase.

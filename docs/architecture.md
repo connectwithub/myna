@@ -40,7 +40,7 @@ No package depends on a web framework. The webhook router takes a raw body and h
 
 ## Data flow
 
-**Outbound.** Application → `CloudApiClient` → validate with Zod → `GraphTransport` (auth header, version, timeout, retry) → `POST /{version}/{phone-number-id}/messages` → `SentMessage { id }`.
+**Outbound.** Application → `CloudApiClient` → validate with Zod → `GraphTransport` (auth header, version, timeout, retry) → `POST /{version}/{phone-number-id}/messages` → `SentMessage` (`id`, and `waId` or `userId`).
 
 The message id (`wamid…`) is the key that ties everything later together.
 
@@ -56,6 +56,8 @@ The message id (`wamid…`) is the key that ties everything later together.
 Heavy work belongs on a queue behind the handler; the router answers fast so Meta does not redeliver.
 
 **Status lifecycle.** `sent → delivered → read`, with `failed` and `deleted` as terminal states. Webhooks arrive out of order and more than once, so status updates go through a forward-only reducer: a late `sent` never overwrites `read`.
+
+**User identity.** Meta names a user by a business-scoped user id (BSUID) in the webhooks that name a user, and may leave out their phone number, so a user is not their phone number. Message, status and preference events carry `user`, whose `key` is the BSUID when Meta sent one and the phone number otherwise; store users under that key, with both ids next to it. A reply is addressed with `sendTargetOf(user)`: the phone number as `to` when it is known, which keeps it in Meta's 30-day window and so in later webhooks, else the BSUID as `recipient`. A send names exactly one of the two, because Meta given both silently sends to `to`. A user's BSUID changes with their phone number, and Meta reports that as a `message.system` event, which carries `identityChange` for the application to re-key from. See [ADR 0010](adr/0010-identify-users-by-business-scoped-user-id.md).
 
 **Campaigns.** An audience is an async iterable with a `count()`. A run is claimed with one conditional write and stamped with a `runAttempt` that only goes up; a resume starts a new `pass` inside the attempt and reaches only recipients without a terminal outcome. Recipients become one BullMQ job each, added in batches with deterministic ids and a cap on outstanding work. Each send:
 
