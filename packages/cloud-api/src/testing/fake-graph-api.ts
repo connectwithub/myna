@@ -26,8 +26,10 @@ export interface FakeGraphApiOptions {
   /** Business account id the fake owns, for template management. Default `"200000000000001"`. */
   businessAccountId?: string;
   /**
-   * Mimic a Meta test number: only these recipients are accepted, others get
-   * error 131030. Omit to accept any recipient.
+   * Mimic a Meta test number: only these phone numbers are accepted in `to`,
+   * others get error 131030. Omit to accept any recipient. A send by `recipient`
+   * gets 131030 too whenever the list is set, as on a Meta test number, because
+   * test numbers do not deliver to business-scoped user ids.
    */
   allowedRecipients?: ReadonlyArray<string>;
   /**
@@ -58,7 +60,9 @@ export interface FakeGraphApiOptions {
   templatePageSize?: number;
   /**
    * Answer a template send that names a template or language the fake does not
-   * hold with error 132001, as Meta does. Default false: any template send is accepted.
+   * hold with error 132001, and a template of category `AUTHENTICATION` sent to a
+   * `recipient` with error 131062, as Meta does. Default false: any template send
+   * is accepted.
    */
   strictTemplates?: boolean;
   /** Port to bind on 127.0.0.1. Default 0 (any free port). */
@@ -196,6 +200,10 @@ const ROUTES = compileRoutes(HANDLER_ROUTES);
  * Start an in-process stand-in for the Graph API endpoints Myna uses. It speaks
  * Meta's wire format — the same envelopes, error shapes and codes — so client
  * code can be exercised over real HTTP without a Meta account.
+ *
+ * A send is validated as `MessagesApi.send` validates it. One departure from
+ * Meta follows: a send naming both `to` and `recipient` is refused with error
+ * 100, where Meta accepts it and sends to `to`.
  */
 export async function startFakeGraphApi(options: FakeGraphApiOptions = {}): Promise<FakeGraphApi> {
   const templatePageSize = options.templatePageSize ?? FAKE_DEFAULTS.templatePageSize;

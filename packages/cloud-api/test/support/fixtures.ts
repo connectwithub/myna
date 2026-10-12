@@ -130,6 +130,7 @@ function liveSecrets(live: LiveEnv): Record<string, string> {
       phoneNumberId: live.phoneNumberId,
       businessAccountId: live.businessAccountId ?? '',
       to: live.to,
+      toUserId: live.toUserId ?? '',
       unlistedTo: live.unlistedTo ?? '',
     }).filter(([, value]) => value !== ''),
   );

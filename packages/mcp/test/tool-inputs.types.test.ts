@@ -39,6 +39,9 @@ import type {
 /** Every key of every member of a union, unlike `keyof`, which keeps only the shared ones. */
 type AllKeys<T> = T extends unknown ? keyof T : never;
 
+/** A send helper's input keys without `recipient`: the MCP send tools take phone numbers only. */
+type SendKeys<Input> = Exclude<keyof Input, 'recipient'>;
+
 // Checked by `pnpm typecheck`: a mapper must produce the helper's input, and
 // reach every key of it, so no option of the helper is silently missing. Each
 // case also shows that a mapper which drops one key fails the check.
@@ -47,107 +50,121 @@ describe('send tool mappers', () => {
   it('map send_text to every field of SendTextInput', () => {
     type Mapped = ReturnType<typeof toSendTextInput>;
     expectTypeOf<Mapped>().toExtend<SendTextInput>();
-    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<keyof SendTextInput>();
+    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<SendKeys<SendTextInput>>();
+    type WithoutPreviewUrl = Exclude<AllKeys<Mapped>, 'previewUrl'>;
     // @ts-expect-error a mapper that drops previewUrl does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'previewUrl'>>().toEqualTypeOf<keyof SendTextInput>();
+    expectTypeOf<WithoutPreviewUrl>().toEqualTypeOf<SendKeys<SendTextInput>>();
   });
 
   it('map send_template to every field of SendTemplateInput', () => {
     type Mapped = ReturnType<typeof toSendTemplateInput>;
     expectTypeOf<Mapped>().toExtend<SendTemplateInput>();
-    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<keyof SendTemplateInput>();
+    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<SendKeys<SendTemplateInput>>();
+    type WithoutComponents = Exclude<AllKeys<Mapped>, 'components'>;
     // @ts-expect-error a mapper that drops components does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'components'>>().toEqualTypeOf<keyof SendTemplateInput>();
+    expectTypeOf<WithoutComponents>().toEqualTypeOf<SendKeys<SendTemplateInput>>();
+    type WithoutButtons = Exclude<AllKeys<Mapped>, 'buttons'>;
     // @ts-expect-error a mapper that drops buttons does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'buttons'>>().toEqualTypeOf<keyof SendTemplateInput>();
+    expectTypeOf<WithoutButtons>().toEqualTypeOf<SendKeys<SendTemplateInput>>();
   });
 
   it('map send_image to every field of SendImageInput', () => {
     type Mapped = ReturnType<typeof toSendImageInput>;
     expectTypeOf<Mapped>().toExtend<SendImageInput>();
-    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<keyof SendImageInput>();
+    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<SendKeys<SendImageInput>>();
+    type WithoutCaption = Exclude<AllKeys<Mapped>, 'caption'>;
     // @ts-expect-error a mapper that drops caption does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'caption'>>().toEqualTypeOf<keyof SendImageInput>();
+    expectTypeOf<WithoutCaption>().toEqualTypeOf<SendKeys<SendImageInput>>();
   });
 
   it('map send_video to every field of SendVideoInput', () => {
     type Mapped = ReturnType<typeof toSendVideoInput>;
     expectTypeOf<Mapped>().toExtend<SendVideoInput>();
-    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<keyof SendVideoInput>();
+    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<SendKeys<SendVideoInput>>();
+    type WithoutCaption = Exclude<AllKeys<Mapped>, 'caption'>;
     // @ts-expect-error a mapper that drops caption does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'caption'>>().toEqualTypeOf<keyof SendVideoInput>();
+    expectTypeOf<WithoutCaption>().toEqualTypeOf<SendKeys<SendVideoInput>>();
   });
 
   it('map send_document to every field of SendDocumentInput', () => {
     type Mapped = ReturnType<typeof toSendDocumentInput>;
     expectTypeOf<Mapped>().toExtend<SendDocumentInput>();
-    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<keyof SendDocumentInput>();
+    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<SendKeys<SendDocumentInput>>();
+    type WithoutFilename = Exclude<AllKeys<Mapped>, 'filename'>;
     // @ts-expect-error a mapper that drops filename does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'filename'>>().toEqualTypeOf<keyof SendDocumentInput>();
+    expectTypeOf<WithoutFilename>().toEqualTypeOf<SendKeys<SendDocumentInput>>();
   });
 
   it('map send_audio to every field of SendAudioInput', () => {
     type Mapped = ReturnType<typeof toSendAudioInput>;
     expectTypeOf<Mapped>().toExtend<SendAudioInput>();
-    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<keyof SendAudioInput>();
+    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<SendKeys<SendAudioInput>>();
+    type WithoutVoice = Exclude<AllKeys<Mapped>, 'voice'>;
     // @ts-expect-error a mapper that drops voice does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'voice'>>().toEqualTypeOf<keyof SendAudioInput>();
+    expectTypeOf<WithoutVoice>().toEqualTypeOf<SendKeys<SendAudioInput>>();
   });
 
   it('map send_sticker to every field of SendStickerInput', () => {
     type Mapped = ReturnType<typeof toSendStickerInput>;
     expectTypeOf<Mapped>().toExtend<SendStickerInput>();
-    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<keyof SendStickerInput>();
+    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<SendKeys<SendStickerInput>>();
+    type WithoutLink = Exclude<AllKeys<Mapped>, 'link'>;
     // @ts-expect-error a mapper that drops the link does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'link'>>().toEqualTypeOf<keyof SendStickerInput>();
+    expectTypeOf<WithoutLink>().toEqualTypeOf<SendKeys<SendStickerInput>>();
   });
 
   it('map send_reply_buttons to every field of SendReplyButtonsInput', () => {
     type Mapped = ReturnType<typeof toSendReplyButtonsInput>;
     expectTypeOf<Mapped>().toExtend<SendReplyButtonsInput>();
-    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<keyof SendReplyButtonsInput>();
+    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<SendKeys<SendReplyButtonsInput>>();
+    type WithoutFooter = Exclude<AllKeys<Mapped>, 'footer'>;
     // @ts-expect-error a mapper that drops the footer does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'footer'>>().toEqualTypeOf<keyof SendReplyButtonsInput>();
+    expectTypeOf<WithoutFooter>().toEqualTypeOf<SendKeys<SendReplyButtonsInput>>();
   });
 
   it('map send_list to every field of SendListInput', () => {
     type Mapped = ReturnType<typeof toSendListInput>;
     expectTypeOf<Mapped>().toExtend<SendListInput>();
-    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<keyof SendListInput>();
+    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<SendKeys<SendListInput>>();
+    type WithoutHeader = Exclude<AllKeys<Mapped>, 'header'>;
     // @ts-expect-error a mapper that drops the header does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'header'>>().toEqualTypeOf<keyof SendListInput>();
+    expectTypeOf<WithoutHeader>().toEqualTypeOf<SendKeys<SendListInput>>();
   });
 
   it('map send_cta_url to every field of SendCtaUrlInput', () => {
     type Mapped = ReturnType<typeof toSendCtaUrlInput>;
     expectTypeOf<Mapped>().toExtend<SendCtaUrlInput>();
-    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<keyof SendCtaUrlInput>();
+    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<SendKeys<SendCtaUrlInput>>();
+    type WithoutDisplayText = Exclude<AllKeys<Mapped>, 'displayText'>;
     // @ts-expect-error a mapper that drops displayText does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'displayText'>>().toEqualTypeOf<keyof SendCtaUrlInput>();
+    expectTypeOf<WithoutDisplayText>().toEqualTypeOf<SendKeys<SendCtaUrlInput>>();
   });
 
   it('map send_reaction to every field of SendReactionInput, which has no replyTo', () => {
     type Mapped = ReturnType<typeof toSendReactionInput>;
     expectTypeOf<Mapped>().toExtend<SendReactionInput>();
-    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<keyof SendReactionInput>();
+    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<SendKeys<SendReactionInput>>();
+    type WithoutEmoji = Exclude<AllKeys<Mapped>, 'emoji'>;
     // @ts-expect-error a mapper that drops the emoji does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'emoji'>>().toEqualTypeOf<keyof SendReactionInput>();
+    expectTypeOf<WithoutEmoji>().toEqualTypeOf<SendKeys<SendReactionInput>>();
   });
 
   it('map send_location to every field of SendLocationInput', () => {
     type Mapped = ReturnType<typeof toSendLocationInput>;
     expectTypeOf<Mapped>().toExtend<SendLocationInput>();
-    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<keyof SendLocationInput>();
+    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<SendKeys<SendLocationInput>>();
+    type WithoutAddress = Exclude<AllKeys<Mapped>, 'address'>;
     // @ts-expect-error a mapper that drops the address does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'address'>>().toEqualTypeOf<keyof SendLocationInput>();
+    expectTypeOf<WithoutAddress>().toEqualTypeOf<SendKeys<SendLocationInput>>();
   });
 
   it('map send_contacts to every field of SendContactsInput', () => {
     type Mapped = ReturnType<typeof toSendContactsInput>;
     expectTypeOf<Mapped>().toExtend<SendContactsInput>();
-    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<keyof SendContactsInput>();
+    expectTypeOf<AllKeys<Mapped>>().toEqualTypeOf<SendKeys<SendContactsInput>>();
+    type WithoutContacts = Exclude<AllKeys<Mapped>, 'contacts'>;
     // @ts-expect-error a mapper that drops the contacts does not reach every key
-    expectTypeOf<Exclude<AllKeys<Mapped>, 'contacts'>>().toEqualTypeOf<keyof SendContactsInput>();
+    expectTypeOf<WithoutContacts>().toEqualTypeOf<SendKeys<SendContactsInput>>();
   });
 
   it('map mark_read to every field of MarkReadInput', () => {

@@ -167,8 +167,8 @@ function typeErrors(examples: ReadonlyArray<Example>): string[] {
   });
 }
 
-/** What the shared fake must have seen after an example, for examples that use it. */
-const AFTERWARDS: Readonly<Record<string, (graph: FakeGraphApi) => void>> = {
+/** What the shared fake must have seen, and the example printed, after an example that checks either. */
+const AFTERWARDS: Readonly<Record<string, (graph: FakeGraphApi, output: string[]) => void>> = {
   'sixty-seconds': (graph) => {
     expect(graph.accepted).toHaveLength(1);
   },
@@ -179,6 +179,12 @@ const AFTERWARDS: Readonly<Record<string, (graph: FakeGraphApi) => void>> = {
       'interactive',
     ]);
     expect(graph.readReceipts).toHaveLength(1);
+  },
+  'business-scoped-user-id': (graph, output) => {
+    expect(graph.accepted).toHaveLength(1);
+    expect(graph.accepted[0]?.payload).toMatchObject({ recipient: 'US.7302945518260417' });
+    expect(graph.accepted[0]?.payload).not.toHaveProperty('to');
+    expect(output).toEqual(['US.7302945518260417']);
   },
   media: (graph) => {
     expect(graph.accepted).toHaveLength(1);
@@ -227,8 +233,8 @@ describe('README examples', () => {
   it.each(examples.map((example) => [example.name, example] as const))(
     'runs the %s example against the fake',
     async (name, example) => {
-      await runExample(example, graph, wa);
-      AFTERWARDS[name]?.(graph);
+      const output = await runExample(example, graph, wa);
+      AFTERWARDS[name]?.(graph, output);
     },
   );
 

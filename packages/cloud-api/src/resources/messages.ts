@@ -7,6 +7,7 @@ import {
   OutboundMessageSchema,
   type SendMessageResponse,
   SendMessageResponseSchema,
+  type SendTarget,
   type TemplateMessage,
 } from '../schemas/messages.js';
 import type { GraphTransport } from '../transport/transport.js';
@@ -16,23 +17,33 @@ import { parseOrThrow } from './shared.js';
 export interface SentMessage {
   /** Meta's message id (`wamid.…`). Status webhooks for this message carry it. */
   id: string;
-  /** The recipient's WhatsApp id as Meta resolved it, when Meta reports one. */
+  /**
+   * The recipient's WhatsApp id as Meta resolved it, for a message sent to `to`.
+   * Meta reports none for a message sent to `recipient`.
+   */
   waId: string | undefined;
+  /**
+   * The business-scoped user id the message was sent to, as Meta reports it for a
+   * message sent to `recipient`. Meta reports none for a message sent to `to`.
+   */
+  userId: string | undefined;
   /** Meta's acceptance state for message types that report one. */
   messageStatus: string | undefined;
   /** The response body as Meta sent it. */
   response: SendMessageResponse;
 }
 
-/** Fields every send helper takes. */
-export interface SendInputBase {
-  /** Recipient phone number in international format. */
-  to: string;
+/**
+ * Fields every send helper takes: the recipient, by phone number in `to` or by
+ * business-scoped user id in `recipient` (exactly one, see {@link SendTarget}),
+ * and the optional reply and callback data.
+ */
+export type SendInputBase = SendTarget & {
   /** Message id to quote as a reply. */
   replyTo?: string | undefined;
   /** Echoed back in status webhooks for this message. At most 512 characters. */
   callbackData?: string | undefined;
-}
+};
 
 /**
  * Where media comes from: the `id` of media uploaded to this phone number
@@ -53,12 +64,12 @@ export type MediaRef =
     };
 
 /** Input for {@link MessagesApi.sendText}. */
-export interface SendTextInput extends SendInputBase {
+export type SendTextInput = SendInputBase & {
   /** Message text, up to 4096 characters. */
   body: string;
   /** Render a preview for the first URL in the body. Default false. */
   previewUrl?: boolean | undefined;
-}
+};
 
 /** The header variable of a template: text, media by id or link, or a location. */
 export type TemplateHeaderInput =
@@ -223,7 +234,7 @@ export type InteractiveHeaderInput =
     } & MediaRef);
 
 /** Input for {@link MessagesApi.sendReplyButtons}. */
-export interface SendReplyButtonsInput extends SendInputBase {
+export type SendReplyButtonsInput = SendInputBase & {
   /** Message text, up to 1024 characters. */
   body: string;
   /** One to three buttons, with distinct ids and titles. */
@@ -237,10 +248,10 @@ export interface SendReplyButtonsInput extends SendInputBase {
   header?: InteractiveHeaderInput | undefined;
   /** Footer text, up to 60 characters. */
   footer?: string | undefined;
-}
+};
 
 /** Input for {@link MessagesApi.sendList}. */
-export interface SendListInput extends SendInputBase {
+export type SendListInput = SendInputBase & {
   /** Message text, up to 4096 characters. */
   body: string;
   /** Label of the button that opens the list, up to 20 characters. */
@@ -263,10 +274,10 @@ export interface SendListInput extends SendInputBase {
   header?: string | undefined;
   /** Footer text, up to 60 characters. */
   footer?: string | undefined;
-}
+};
 
 /** Input for {@link MessagesApi.sendCtaUrl}. */
-export interface SendCtaUrlInput extends SendInputBase {
+export type SendCtaUrlInput = SendInputBase & {
   /** Message text, up to 1024 characters. */
   body: string;
   /** Button label, up to 20 characters. */
@@ -277,18 +288,20 @@ export interface SendCtaUrlInput extends SendInputBase {
   header?: InteractiveHeaderInput | undefined;
   /** Footer text, up to 60 characters. */
   footer?: string | undefined;
-}
+};
 
 /** Input for {@link MessagesApi.sendReaction}. The reaction names its message, so it takes no `replyTo`. */
-export interface SendReactionInput extends Omit<SendInputBase, 'replyTo'> {
+export type SendReactionInput = SendTarget & {
+  /** Echoed back in status webhooks for this message. At most 512 characters. */
+  callbackData?: string | undefined;
   /** Id of the message to react to. */
   messageId: string;
   /** The emoji. An empty string removes an earlier reaction. */
   emoji: string;
-}
+};
 
 /** Input for {@link MessagesApi.sendLocation}. */
-export interface SendLocationInput extends SendInputBase {
+export type SendLocationInput = SendInputBase & {
   /** Decimal degrees, -90 to 90. */
   latitude: number;
   /** Decimal degrees, -180 to 180. */
@@ -297,16 +310,16 @@ export interface SendLocationInput extends SendInputBase {
   name?: string | undefined;
   /** Address of the place. */
   address?: string | undefined;
-}
+};
 
 /** Input for {@link MessagesApi.sendContacts}. */
-export interface SendContactsInput extends SendInputBase {
+export type SendContactsInput = SendInputBase & {
   /**
    * Contact cards in Meta's format. Each needs `name.formatted_name`; every
    * other field (phones, emails, addresses, org, urls, birthday) is sent as given.
    */
   contacts: ContactsMessage['contacts'];
-}
+};
 
 /** Input for {@link MessagesApi.markRead}. */
 export interface MarkReadInput {
@@ -332,7 +345,8 @@ export class MessagesApi {
 
   /**
    * Send any outbound message in Meta's wire format. The payload is validated
-   * before anything goes over the network.
+   * before anything goes over the network, including that it names exactly one
+   * of `to` and `recipient`.
    *
    * Not retried on network failure: Meta has no idempotency key for sends, so a
    * dropped connection may or may not have delivered. See `NetworkError.deliveryUnknown`.
@@ -357,6 +371,7 @@ export class MessagesApi {
     return {
       id: first.id,
       waId: response.contacts?.[0]?.wa_id,
+      userId: response.contacts?.[0]?.user_id,
       messageStatus: first.message_status,
       response,
     };
@@ -378,6 +393,11 @@ export class MessagesApi {
    * Send an approved template, the only kind of message allowed outside the
    * 24-hour customer service window. Components go out in the order header,
    * body, buttons, each button with its `index`.
+   *
+   * One-tap, zero-tap and copy-code authentication templates must go to `to`:
+   * Meta refuses them by `recipient` with error 131062 (a `RecipientError`).
+   * Myna does not know a template's category when sending, so it leaves that
+   * check to Meta.
    *
    * ```ts
    * await wa.messages.sendTemplate({
@@ -516,7 +536,7 @@ export class MessagesApi {
   /** React to a message with an emoji, or remove an earlier reaction with an empty `emoji`. */
   sendReaction(input: SendReactionInput): Promise<SentMessage> {
     return this.send({
-      ...envelope({ to: input.to, callbackData: input.callbackData }),
+      ...envelope({ ...target(input), callbackData: input.callbackData }),
       type: 'reaction',
       reaction: { message_id: input.messageId, emoji: input.emoji },
     });
@@ -573,14 +593,23 @@ export class MessagesApi {
 }
 
 /** The fields every send shares, with `context` and callback data only when given. */
-function envelope(input: Pick<SendInputBase, 'to' | 'replyTo' | 'callbackData'>) {
+function envelope(input: SendInputBase) {
   return {
     messaging_product: 'whatsapp' as const,
     recipient_type: 'individual' as const,
-    to: input.to,
+    ...target(input),
     ...optional('context', input.replyTo === undefined ? undefined : { message_id: input.replyTo }),
     ...optional('biz_opaque_callback_data', input.callbackData),
   };
+}
+
+/**
+ * `to` and `recipient` as given. The input type allows exactly one of them; a
+ * caller that gets around it keeps both, or neither, for `send` to refuse.
+ */
+function target(input: SendTarget): SendTarget {
+  if (input.to !== undefined) return { to: input.to, ...optional('recipient', input.recipient) };
+  return { recipient: input.recipient };
 }
 
 /** `{ [key]: value }`, or nothing when the value is undefined. */

@@ -16,6 +16,7 @@ import { readLiveEnv } from './support/live-env.js';
 // by default the `hello_world` sample (`en_US`) every test number starts with.
 // With MYNA_RECORD=1 each accepted send is scrubbed and written to
 // test/fixtures/messages/, and each error response to test/fixtures/errors/.
+// The send to MYNA_LIVE_TO_USER_ID is checked but not recorded.
 const live = readLiveEnv();
 
 const recordedOn = () => new Date().toISOString().slice(0, 10);
@@ -110,6 +111,23 @@ describe.skipIf(!live.enabled)('live: send messages', () => {
     expect(sent.id).toMatch(/^wamid\./);
     record('send-template.json', wa, sent);
   });
+
+  // Set MYNA_LIVE_TO_USER_ID to the business-scoped user id of the MYNA_LIVE_TO
+  // recipient, as a webhook from that user carries it. A send to the phone number
+  // keeps the number in later webhooks, so this one is opt-in.
+  it.skipIf(live.toUserId === undefined)(
+    'Meta accepts a text message to a business-scoped user id',
+    async () => {
+      const sent = await client().messages.sendText({
+        recipient: live.toUserId ?? '',
+        body: `Myna live check ${new Date().toISOString()}`,
+      });
+      expect(sent.id).toMatch(/^wamid\./);
+      // Meta answers with the user id and no phone number.
+      expect(sent.userId).toBe(live.toUserId);
+      expect(sent.waId).toBeUndefined();
+    },
+  );
 
   it('Meta refuses a token it cannot parse with 190', async () => {
     const error = await expectRecordedError('bad-token.json', AuthError, {

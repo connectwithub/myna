@@ -1,5 +1,18 @@
-import { describe, expect, it, vi } from 'vitest';
-import { CloudApiClient, LIMITS, UnexpectedResponseError, ValidationError } from '../src/index.js';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
+import {
+  BusinessScopedUserIdSchema,
+  CloudApiClient,
+  LIMITS,
+  type OutboundMessage,
+  SendMessageResponseSchema,
+  type SendReactionInput,
+  type SendTarget,
+  type SendTextInput,
+  type TextMessage,
+  TextMessageSchema,
+  UnexpectedResponseError,
+  ValidationError,
+} from '../src/index.js';
 import { OutboundMessageSchema } from '../src/schemas/messages.js';
 
 const SEND_RESPONSE = {
@@ -646,5 +659,250 @@ describe('messages.markRead', () => {
     });
     await wa.messages.markRead({ messageId: 'wamid.IN' });
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('BusinessScopedUserIdSchema', () => {
+  it.each([
+    ['the example Meta documents', 'US.13491208655302741918'],
+    ['the parent id example Meta documents', 'US.ENT.11815799212886844830'],
+    ['letters after the period', 'IN.abc123'],
+    ['128 characters after the period', `GB.${'a1'.repeat(64)}`],
+    ['128 characters after a parent prefix', `GB.ENT.${'a1'.repeat(64)}`],
+  ])('accepts %s', (_label, id) => {
+    expect(BusinessScopedUserIdSchema.parse(id)).toBe(id);
+  });
+
+  it.each([
+    ['bare digits', '13491208655302741918'],
+    ['a lower-case country code', 'us.123'],
+    ['nothing after the period', 'US.'],
+    ['nothing after a parent prefix', 'US.ENT.'],
+    ['a three-letter country code', 'USA.1'],
+    ['a character that is not a letter or digit', 'US.12-3'],
+    ['129 characters after the period', `US.${'a'.repeat(129)}`],
+    ['a phone number', '+15551234567'],
+  ])('rejects %s', (_label, id) => {
+    expect(BusinessScopedUserIdSchema.safeParse(id).success).toBe(false);
+  });
+
+  it('trims surrounding whitespace, like RecipientSchema', () => {
+    expect(BusinessScopedUserIdSchema.parse(' US.4821093716550274 ')).toBe('US.4821093716550274');
+  });
+});
+
+describe('messages addressed to a business-scoped user id', () => {
+  const USER_ID = 'US.4821093716550274';
+  const RESPONSE = {
+    messaging_product: 'whatsapp',
+    contacts: [{ input: USER_ID, user_id: USER_ID }],
+    messages: [{ id: 'wamid.ABC' }],
+  };
+
+  /** One valid body of every outbound type, without a recipient. */
+  const BODIES: ReadonlyArray<[type: string, body: Record<string, unknown>]> = [
+    ['text', { type: 'text', text: { body: 'Hi' } }],
+    ['template', { type: 'template', template: { name: 'promo', language: { code: 'en_US' } } }],
+    ['image', { type: 'image', image: { id: '1' } }],
+    ['video', { type: 'video', video: { link: 'https://example.com/v.mp4' } }],
+    ['document', { type: 'document', document: { id: '2', filename: 'a.pdf' } }],
+    ['audio', { type: 'audio', audio: { id: '3' } }],
+    ['sticker', { type: 'sticker', sticker: { id: '4' } }],
+    [
+      'interactive',
+      {
+        type: 'interactive',
+        interactive: {
+          type: 'button',
+          body: { text: 'Still coming?' },
+          action: { buttons: [{ type: 'reply', reply: { id: 'yes', title: 'Yes' } }] },
+        },
+      },
+    ],
+    ['reaction', { type: 'reaction', reaction: { message_id: 'wamid.IN', emoji: '👍' } }],
+    ['location', { type: 'location', location: { latitude: 51.5, longitude: -0.12 } }],
+    ['contacts', { type: 'contacts', contacts: [{ name: { formatted_name: 'Ana' } }] }],
+  ];
+  const product = { messaging_product: 'whatsapp' } as const;
+
+  /** The issue paths of a rejected send. */
+  async function rejectedPaths(attempt: Promise<unknown>) {
+    const error = await attempt.then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(ValidationError);
+    return (error as ValidationError).issues.map((issue) => issue.path);
+  }
+
+  it('cover every outbound message type', () => {
+    expect(BODIES.map(([type]) => type).sort()).toEqual(
+      OutboundMessageSchema.options.map((option) => option.shape.type.value).sort(),
+    );
+  });
+
+  it.each(BODIES)('a %s message takes recipient in place of to', (_type, body) => {
+    const message = { ...product, recipient: USER_ID, ...body };
+    expect(OutboundMessageSchema.parse(message)).toEqual(message);
+    const byPhone = { ...product, to: TO, ...body };
+    expect(OutboundMessageSchema.parse(byPhone)).toEqual(byPhone);
+  });
+
+  it.each(BODIES)('a %s message with both to and recipient names both fields', (_type, body) => {
+    const result = OutboundMessageSchema.safeParse({
+      ...product,
+      to: TO,
+      recipient: USER_ID,
+      ...body,
+    });
+    expect(result.error?.issues.map((issue) => issue.path)).toEqual([['to'], ['recipient']]);
+    expect(result.error?.issues[0]?.message).toContain('not both');
+  });
+
+  it.each(BODIES)('a %s message with neither names both fields', (_type, body) => {
+    const result = OutboundMessageSchema.safeParse({ ...product, ...body });
+    expect(result.error?.issues.map((issue) => issue.path)).toEqual([['to'], ['recipient']]);
+  });
+
+  it('checks the shape of a recipient', () => {
+    const result = OutboundMessageSchema.safeParse({
+      ...product,
+      recipient: '15551234567',
+      ...BODIES[0]?.[1],
+    });
+    expect(result.error?.issues.map((issue) => issue.path)).toEqual([['recipient']]);
+  });
+
+  it('sendText puts recipient on the wire, not to, and reports the user id Meta returns', async () => {
+    const { wa, sentBody } = client(RESPONSE);
+    const sent = await wa.messages.sendText({ recipient: USER_ID, body: 'Hello' });
+    expect(sentBody()).toEqual({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      recipient: USER_ID,
+      type: 'text',
+      text: { body: 'Hello' },
+    });
+    expect(sent).toMatchObject({ id: 'wamid.ABC', userId: USER_ID, waId: undefined });
+  });
+
+  it('sendReaction takes recipient too', async () => {
+    const { wa, sentBody } = client(RESPONSE);
+    await wa.messages.sendReaction({ recipient: USER_ID, messageId: 'wamid.IN', emoji: '' });
+    expect(sentBody()).toEqual({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      recipient: USER_ID,
+      type: 'reaction',
+      reaction: { message_id: 'wamid.IN', emoji: '' },
+    });
+  });
+
+  it('reports no user id for a send to a phone number', async () => {
+    const { wa } = client();
+    const sent = await wa.messages.sendText({ to: TO, body: 'Hello' });
+    expect(sent).toMatchObject({ waId: TO, userId: undefined });
+  });
+
+  it('refuses a helper input with both or neither, naming to and recipient, without calling Meta', async () => {
+    const { wa, fetch } = client(RESPONSE);
+    const both = { to: TO, recipient: USER_ID, body: 'Hi' } as never;
+    expect(await rejectedPaths(wa.messages.sendText(both))).toEqual([['to'], ['recipient']]);
+    const neither = { body: 'Hi' } as never;
+    expect(await rejectedPaths(wa.messages.sendText(neither))).toEqual([['to'], ['recipient']]);
+    const reaction = { to: TO, recipient: USER_ID, messageId: 'wamid.IN', emoji: '' } as never;
+    expect(await rejectedPaths(wa.messages.sendReaction(reaction))).toEqual([
+      ['to'],
+      ['recipient'],
+    ]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('refuses a raw message with both, without calling Meta', async () => {
+    const { wa, fetch } = client(RESPONSE);
+    const both = { ...product, to: TO, recipient: USER_ID, ...BODIES[0]?.[1] } as never;
+    expect(await rejectedPaths(wa.messages.send(both))).toEqual([['to'], ['recipient']]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('leaves the schema of each message type unrefined, so it composes', () => {
+    // Exactly one of to and recipient is checked by OutboundMessageSchema, which send uses.
+    const text = { ...product, type: 'text', text: { body: 'Hi' } };
+    expect(TextMessageSchema.safeParse(text).success).toBe(true);
+    expect(TextMessageSchema.safeParse({ ...text, to: TO, recipient: USER_ID }).success).toBe(true);
+    const addressing = TextMessageSchema.pick({ to: true, recipient: true });
+    expect(addressing.parse({ recipient: USER_ID })).toEqual({ recipient: USER_ID });
+  });
+
+  it('types a message and a helper input with exactly one of to and recipient', () => {
+    expectTypeOf<{ to: string; body: string }>().toExtend<SendTextInput>();
+    expectTypeOf<{ recipient: string; body: string }>().toExtend<SendTextInput>();
+    expectTypeOf<{
+      recipient: string;
+      messageId: string;
+      emoji: string;
+    }>().toExtend<SendReactionInput>();
+    expectTypeOf<{
+      messaging_product: 'whatsapp';
+      recipient: string;
+      type: 'text';
+      text: { body: string };
+    }>().toExtend<TextMessage>();
+    expectTypeOf<SendTarget>().toEqualTypeOf<
+      { to: string; recipient?: undefined } | { recipient: string; to?: undefined }
+    >();
+
+    // Never called: the type checker verifies the directives below.
+    const compileOnly = (wa: CloudApiClient) => {
+      const text = { messaging_product: 'whatsapp', type: 'text', text: { body: 'Hi' } } as const;
+      // @ts-expect-error a wire message names to or recipient, not both
+      const both: TextMessage = { ...text, to: TO, recipient: USER_ID };
+      // @ts-expect-error a wire message needs to or recipient
+      const neither: TextMessage = { ...text };
+      // @ts-expect-error any outbound message names to or recipient, not both
+      const anyBoth: OutboundMessage = { ...text, to: TO, recipient: USER_ID };
+      // @ts-expect-error any outbound message needs to or recipient
+      const anyNeither: OutboundMessage = { ...text };
+      const withExtras: TextMessage = { ...text, recipient: USER_ID, future_field: 1 };
+      return [
+        both,
+        neither,
+        anyBoth,
+        anyNeither,
+        withExtras,
+        // @ts-expect-error a helper input names to or recipient, not both
+        wa.messages.sendText({ to: TO, recipient: USER_ID, body: 'Hi' }),
+        // @ts-expect-error a helper input needs to or recipient
+        wa.messages.sendText({ body: 'Hi' }),
+        // @ts-expect-error a reaction names to or recipient, not both
+        wa.messages.sendReaction({ to: TO, recipient: USER_ID, messageId: 'wamid.A', emoji: '' }),
+        // @ts-expect-error a reaction needs to or recipient
+        wa.messages.sendReaction({ messageId: 'wamid.A', emoji: '' }),
+        // @ts-expect-error a reaction names its message, so it takes no replyTo, by recipient either
+        wa.messages.sendReaction({ recipient: USER_ID, messageId: 'A', emoji: '', replyTo: 'B' }),
+      ];
+    };
+    expect(compileOnly).toBeTypeOf('function');
+  });
+});
+
+describe('SendMessageResponseSchema', () => {
+  it.each([
+    ['sent to a phone number', { input: '+15550001111', wa_id: '15550001111' }],
+    [
+      'sent to a business-scoped user id',
+      { input: 'US.4821093716550274', user_id: 'US.4821093716550274' },
+    ],
+    [
+      'sent to a parent id',
+      { input: 'US.ENT.7730215948862031', user_id: 'US.ENT.7730215948862031' },
+    ],
+  ])('parses the recipient of a message %s', (_label, contact) => {
+    const response = {
+      messaging_product: 'whatsapp',
+      contacts: [contact],
+      messages: [{ id: 'wamid.ABC' }],
+    };
+    expect(SendMessageResponseSchema.parse(response)).toEqual(response);
   });
 });

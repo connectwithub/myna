@@ -56,6 +56,7 @@ const ERROR_BODY_KEYS = [
 const sent: SentMessage = {
   id: 'wamid.ABC',
   waId: '15550001111',
+  userId: undefined,
   messageStatus: undefined,
   response: { messaging_product: 'whatsapp', contacts: [], messages: [{ id: 'wamid.ABC' }] },
 };

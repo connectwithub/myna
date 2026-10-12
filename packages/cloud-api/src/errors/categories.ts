@@ -74,6 +74,7 @@ const CODE_CATEGORIES: ReadonlyMap<number, ErrorCategory> = new Map<number, Erro
   [131049, 'recipient'], // Meta withheld a marketing message to protect engagement
   [131050, 'recipient'], // user stopped marketing messages from this business
   [131051, 'recipient'], // message type not supported for this recipient
+  [131062, 'recipient'], // authentication template sent to a business-scoped user id
   [130472, 'recipient'], // recipient is in a Meta experiment group
   [130497, 'recipient'], // business cannot message users in this country
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BusinessScopedUserIdSchema, RecipientSchema } from '../../src/schemas/messages.js';
 import { FAKE_DEFAULTS } from '../../src/testing/state.js';
 import { PLACEHOLDERS, scrub } from './scrub.js';
 
@@ -11,6 +12,9 @@ const MEDIA_ID = '555666777888999';
 const UPLOADED_MEDIA_ID = '555666777888000';
 const TEMPLATE_ID = '111222333444555';
 const RECIPIENT = '+447700900123';
+const USER_ID = 'BR.7710439921650833';
+const OTHER_USER_ID = 'BR.5503917264810952';
+const PARENT_USER_ID = 'BR.ENT.9016283745102268';
 const WAMID = 'wamid.HBgMNDQ3NzAwOTAwMTIzFQIAERgSQTFCMkMzRDRFNUY2QTdCOEM5AA==';
 const DISPLAY_NUMBER = '+1 555-765-4321';
 const VERIFIED_NAME = 'Synthetic Shop';
@@ -196,5 +200,101 @@ describe('scrub', () => {
       message: '(#100) 42 is not valid',
       name: 'x',
     });
+  });
+});
+
+describe('scrub of business-scoped user ids', () => {
+  const sentToUserId = () => ({
+    messaging_product: 'whatsapp',
+    contacts: [{ input: USER_ID, user_id: USER_ID }],
+    messages: [{ id: WAMID }],
+  });
+
+  it('writes one placeholder shaped like a user id, in input and in user_id alike', () => {
+    const out = scrub(sentToUserId());
+
+    expect(out.contacts).toEqual([{ input: 'US.scrubbed1', user_id: 'US.scrubbed1' }]);
+    expect(JSON.stringify(out)).not.toContain(USER_ID);
+    expect(BusinessScopedUserIdSchema.safeParse(PLACEHOLDERS.userId(1)).success).toBe(true);
+    expect(BusinessScopedUserIdSchema.safeParse(PLACEHOLDERS.parentUserId(1)).success).toBe(true);
+    expect(RecipientSchema.safeParse(PLACEHOLDERS.userId(1)).success).toBe(false);
+  });
+
+  it('does not take a user id in input for a phone number', () => {
+    const out = scrub({
+      first: { contacts: [{ input: USER_ID, user_id: USER_ID }] },
+      second: { contacts: [{ input: RECIPIENT, wa_id: RECIPIENT.slice(1) }] },
+    });
+
+    expect(out.first.contacts[0]).toEqual({ input: 'US.scrubbed1', user_id: 'US.scrubbed1' });
+    // The digits of the user id would otherwise have taken the first phone placeholder.
+    expect(out.second.contacts[0]).toEqual({ input: '+15550001111', wa_id: '15550001111' });
+  });
+
+  it('numbers different user ids by first appearance and keeps each one consistent', () => {
+    const out = scrub({
+      contacts: [
+        { input: USER_ID, user_id: USER_ID },
+        { input: OTHER_USER_ID, user_id: OTHER_USER_ID },
+      ],
+      again: { user_id: USER_ID },
+    });
+
+    expect(out.contacts).toEqual([
+      { input: 'US.scrubbed1', user_id: 'US.scrubbed1' },
+      { input: 'US.scrubbed2', user_id: 'US.scrubbed2' },
+    ]);
+    expect(out.again.user_id).toBe('US.scrubbed1');
+  });
+
+  it('keeps a parent user id apart, with its ENT segment, in parent_user_id, user_id and input', () => {
+    const out = scrub({
+      a: { user_id: USER_ID, parent_user_id: PARENT_USER_ID },
+      b: { input: PARENT_USER_ID, user_id: PARENT_USER_ID },
+    });
+
+    expect(out.a).toEqual({ user_id: 'US.scrubbed1', parent_user_id: 'US.ENT.scrubbed1' });
+    expect(out.b).toEqual({ input: 'US.ENT.scrubbed1', user_id: 'US.ENT.scrubbed1' });
+  });
+
+  it('replaces a user id inside another string, such as an error message', () => {
+    const out = scrub({
+      ...sentToUserId(),
+      note: `(#131062) ${USER_ID} cannot receive this template`,
+    });
+
+    expect(out.note).toBe('(#131062) US.scrubbed1 cannot receive this template');
+  });
+
+  it('replaces the recipient user id given as a secret, though no field names it', () => {
+    const out = scrub(
+      { error: { message: `(#131062) ${USER_ID} is not supported`, code: 131062 } },
+      { toUserId: USER_ID },
+    );
+
+    expect(out.error.message).toBe('(#131062) US.scrubbed1 is not supported');
+  });
+
+  it('leaves a response to a phone number as it was', () => {
+    const out = scrub({ contacts: [{ input: RECIPIENT, wa_id: RECIPIENT.slice(1) }] });
+    expect(out.contacts).toEqual([{ input: '+15550001111', wa_id: '15550001111' }]);
+  });
+
+  it('gives the same output when it scrubs its own output', () => {
+    const recorded = {
+      messaging_product: 'whatsapp',
+      contacts: [
+        { input: RECIPIENT, wa_id: RECIPIENT.slice(1) },
+        { input: USER_ID, user_id: USER_ID },
+      ],
+      messages: [{ id: WAMID }],
+    };
+    const once = scrub(recorded);
+
+    expect(once.contacts).toEqual([
+      { input: '+15550001111', wa_id: '15550001111' },
+      { input: 'US.scrubbed1', user_id: 'US.scrubbed1' },
+    ]);
+    expect(scrub(once)).toEqual(once);
   });
 });

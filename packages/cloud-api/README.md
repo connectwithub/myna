@@ -72,9 +72,28 @@ await wa.messages.sendReplyButtons({
 await wa.messages.markRead({ messageId: 'wamid.HBgLMTU1NTEyMzQ1NjcVAgASGBQ', typingIndicator: true });
 ```
 
-`wa.messages` has a helper per message type: `sendText`, `sendTemplate`, `sendImage`, `sendVideo`, `sendDocument`, `sendAudio`, `sendSticker`, `sendReplyButtons`, `sendList`, `sendCtaUrl`, `sendReaction`, `sendLocation` and `sendContacts`. Each takes `callbackData`, and all but `sendReaction` take `replyTo` to quote an earlier message. Each resolves to `{ id, waId, messageStatus, response }`. `send()` takes any message in Meta's wire format, such as an interactive flow.
+`wa.messages` has a helper per message type: `sendText`, `sendTemplate`, `sendImage`, `sendVideo`, `sendDocument`, `sendAudio`, `sendSticker`, `sendReplyButtons`, `sendList`, `sendCtaUrl`, `sendReaction`, `sendLocation` and `sendContacts`. Each takes `callbackData`, and all but `sendReaction` take `replyTo` to quote an earlier message. Each resolves to `{ id, waId, userId, messageStatus, response }`. `send()` takes any message in Meta's wire format, such as an interactive flow.
 
 Input is checked against Meta's limits (`LIMITS`) before anything is sent. A message that breaks one throws `ValidationError` with the path of each problem, and nothing reaches the network.
+
+## Sending to a business-scoped user id
+
+A WhatsApp user who has adopted a username can message you without sharing a phone number. Meta then names them only by a business-scoped user id (BSUID), such as `US.7302945518260417`. Send to one with `recipient` in place of `to`, giving the id whole, country code and period included.
+
+<!-- example: business-scoped-user-id -->
+```ts
+const sent = await wa.messages.sendText({
+  recipient: 'US.7302945518260417', // the user_id of the inbound message
+  body: 'Thanks, your order is on its way',
+});
+console.log(sent.userId); // the same id; waId is set only for a message sent to a phone number
+```
+
+Every send helper and `send()` take `to` or `recipient`, never both, and the types refuse a call that names both or neither. Meta itself accepts both and sends to `to`, ignoring `recipient`. Myna throws `ValidationError` instead, so a message never goes anywhere other than the code says. The id is checked against the shape Meta documents (`BusinessScopedUserIdSchema`): a country code, a period, `ENT.` for a parent BSUID, and up to 128 letters and digits. A BSUID belongs to one business portfolio, so only that portfolio's numbers can use it; a parent BSUID works from every portfolio enrolled together.
+
+One-tap, zero-tap and copy-code authentication templates cannot go to a BSUID. Meta refuses one with error 131062, a `RecipientError` that is not retryable, and sending to `to` is the only fix, so ask the user for their number first if the id is all you have. A send does not carry its template's category, so Myna cannot catch this before sending.
+
+Inbound webhooks go the other way: the phone number may be missing, but `user_id` is always there. A user without a username is always sent with their number. For one who has adopted a username, Meta includes the number only if the business number exchanged messages or calls with them in the last 30 days (counted per business number), or they are in its contact book. A user who changes their phone number gets a new id, which arrives as a system message carrying `previous_user_id`.
 
 ## Media
 
@@ -196,7 +215,7 @@ Both reads ask for a default list of fields that Meta documents at v25.0; pass `
 | `AuthError` | 190, 10, 0 | no |
 | `RateLimitError` | 130429, 131056, 80007, 4 | yes (131048 no) |
 | `TemplateError` | 132000, 132001, 132015, 132016 | no |
-| `RecipientError` | 131047, 131026, 131030, 131049, 131050 | no |
+| `RecipientError` | 131047, 131026, 131030, 131049, 131050, 131062 | no |
 | `TransientError` | 131000, 131016, 133004, a bare HTTP 5xx on a read | yes |
 | `PermanentError` | 100, 33, 131008, 131042, 133010 | no |
 | `NetworkError` | no answer from Meta: the connection failed or timed out, or a gateway answered a send or template create with a 5xx and no Meta error body; `deliveryUnknown` is set for sends and template creates | only when `deliveryUnknown` is false |
@@ -261,19 +280,21 @@ await graph.close();
 | `accessToken` | `"test-access-token"` | any other token gets 190 |
 | `phoneNumberId` | `"100000000000001"` | any other id gets 100/33 |
 | `businessAccountId` | `"200000000000001"` | for template management |
-| `allowedRecipients` | everyone | as on a Meta test number: other recipients get 131030 |
+| `allowedRecipients` | everyone | as on a Meta test number: other phone numbers in `to` get 131030, and a send by `recipient` gets 131030 whenever the list is set, because test numbers do not deliver to business-scoped user ids |
 | `templates` | none | the business account's templates, in list order |
 | `templatePageSize` | `25` | page size of a template list that sends no `limit` |
-| `strictTemplates` | `false` | a template send naming a template or language the fake does not hold gets 132001 |
+| `strictTemplates` | `false` | a template send naming a template or language the fake does not hold gets 132001, and an `AUTHENTICATION` template sent to a `recipient` gets 131062 |
 | `phoneNumber` | display number `+1 555-000-0000`, verified name `Myna Test`, `GREEN`, `TIER_250` | fields merged over the phone number record, in Meta's names |
 | `businessProfile` | `about` and `vertical` | fields merged over the business profile, in Meta's names; read-only ones such as `profile_picture_url` too |
 | `port` | any free port | |
+
+A send is validated as `messages.send` validates it, so one naming both `to` and `recipient` gets error 100, where Meta would send to `to`. A send to a `recipient` is answered with `user_id` in place of `wa_id`.
 
 The fake keeps what it was sent: `graph.requests` logs every call with its path, query and body (multipart uploads as `FormData`), `graph.accepted` the sends, `graph.readReceipts` the mark-as-read requests, `graph.media` the uploads, `graph.templates` the templates, and `graph.phoneNumber` and `graph.businessProfile` the current records. `graph.failNext()` queues a failure for the next request: a Meta error (`{ kind: 'meta-error', status, code }`, optionally with `subcode`, `details` and `retryAfterSeconds`), a gateway error page (`{ kind: 'gateway-error', status }`) or a dropped connection (`{ kind: 'drop-connection' }`). Its second argument aims the failure: `when` receives each recorded request and decides whether the failure applies to it (other requests pass it by, so one recipient can fail among concurrent sends), and `times` fails that many matching requests. `graph.reset()` clears everything and restores the seeds between tests, and `graph.close()` stops the server.
 
 ## Webhook payload types
 
-The bodies Meta POSTs to your webhook are typed here too, in Meta's wire format: `WebhookPayloadSchema` for a whole body, and a schema for each part (`InboundMessageSchema`, `MessageStatusSchema`, `InboundContactSchema`, the template, account, phone number and marketing preference updates), each keeping the fields Meta adds later. A user who has adopted a username can arrive without a phone number, so `from`, `wa_id` and `recipient_id` are optional, with the business-scoped `from_user_id`, `user_id` and `recipient_user_id` next to them. Statuses arrive out of order and more than once; `nextStatus` folds them so a status only moves forward, and `isTerminalStatus` is true for `failed` and `deleted`, which nothing moves a message out of. The webhook router (signature checks over the raw bytes, typed events, deduplicated dispatch) and the webhook simulator live in `@mynakit/webhooks`, which builds on these types.
+The bodies Meta POSTs to your webhook are typed here too, in Meta's wire format: `WebhookPayloadSchema` for a whole body, and a schema for each part (`InboundMessageSchema`, `MessageStatusSchema`, `InboundContactSchema`, the template, account, phone number, marketing preference and business username updates), each keeping the fields Meta adds later. A user who has adopted a username can arrive without a phone number, so `from`, `wa_id` and `recipient_id` are optional, with the business-scoped `from_user_id`, `user_id` and `recipient_user_id` next to them, and a parent id (`parent_user_id` and its kin) when the business has parent ids enabled. Statuses arrive out of order and more than once; `nextStatus` folds them so a status only moves forward, and `isTerminalStatus` is true for `failed` and `deleted`, which nothing moves a message out of. The webhook router (signature checks over the raw bytes, typed events, deduplicated dispatch) and the webhook simulator live in `@mynakit/webhooks`, which builds on these types.
 
 <!-- example: webhook-types -->
 ```ts
@@ -296,7 +317,7 @@ console.log(current); // read: the late sent does not move it back
 
 ## Not yet
 
-- Sending to a business-scoped user id. Sends take a phone number or WhatsApp id.
+- The endpoints around business-scoped user ids: business usernames (reserving, adopting, deleting), the contact book, parent BSUID accounts and blocking users.
 - The Flows API beyond sending a flow: creating, publishing and data-exchange endpoints.
 - Catalog and commerce messages (product, product list, catalog, order details).
 - The Calls API.

@@ -1,0 +1,33 @@
+{
+  "meta": {
+    "source": "Business-scoped user IDs, Meta for Developers, updated 2026-09-15",
+    "writtenOn": "2026-10-11",
+    "endpoint": "/{phone-number-id}/messages",
+    "schema": "SendMessageResponseSchema"
+  },
+  "request": {
+    "messaging_product": "whatsapp",
+    "recipient_type": "individual",
+    "to": "+15550001111",
+    "recipient": "US.scrubbed1",
+    "type": "text",
+    "text": {
+      "body": "Contract check"
+    }
+  },
+  "status": 200,
+  "body": {
+    "messaging_product": "whatsapp",
+    "contacts": [
+      {
+        "input": "+15550001111",
+        "wa_id": "15550001111"
+      }
+    ],
+    "messages": [
+      {
+        "id": "wamid.scrubbed1"
+      }
+    ]
+  }
+}

@@ -27,6 +27,7 @@ describe('classifyMetaError', () => {
     [131047, 'recipient', false],
     [131026, 'recipient', false],
     [131030, 'recipient', false],
+    [131062, 'recipient', false],
     [131000, 'transient', true],
     [133004, 'transient', true],
     [100, 'permanent', false],
@@ -84,6 +85,7 @@ describe('MetaApiError.from', () => {
     [130429, RateLimitError],
     [132000, TemplateError],
     [131047, RecipientError],
+    [131062, RecipientError],
     [131000, TransientError],
     [100, PermanentError],
   ] as const)('code %i builds %o', (code, Ctor) => {

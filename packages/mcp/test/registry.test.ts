@@ -601,7 +601,13 @@ describe('the call pipeline', () => {
   it('builds send results the output schema accepts', () => {
     expect(
       toSendResult(
-        { id: 'wamid.1', waId: undefined, messageStatus: 'accepted', response: {} as never },
+        {
+          id: 'wamid.1',
+          waId: undefined,
+          userId: undefined,
+          messageStatus: 'accepted',
+          response: {} as never,
+        },
         '1',
       ),
     ).toEqual({

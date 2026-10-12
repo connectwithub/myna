@@ -19,6 +19,7 @@ describe('readLiveEnv', () => {
       to: '',
       businessAccountId: undefined,
       unlistedTo: undefined,
+      toUserId: undefined,
       templateName: 'hello_world',
       templateLanguage: 'en_US',
     });
@@ -43,6 +44,14 @@ describe('readLiveEnv', () => {
     expect(readLiveEnv(env).unlistedTo).toBe('15550009999');
     expect(readLiveEnv({ ...env, MYNA_LIVE: undefined }).unlistedTo).toBeUndefined();
     expect(readLiveEnv(required).unlistedTo).toBeUndefined();
+  });
+
+  it('reads the recipient user id only when live', () => {
+    const env = { ...required, MYNA_LIVE_TO_USER_ID: 'US.4821093716550274' };
+    expect(readLiveEnv(env).toUserId).toBe('US.4821093716550274');
+    expect(readLiveEnv({ ...env, MYNA_LIVE: undefined }).toUserId).toBeUndefined();
+    expect(readLiveEnv({ ...env, MYNA_LIVE_TO_USER_ID: '' }).toUserId).toBeUndefined();
+    expect(readLiveEnv(required).toUserId).toBeUndefined();
   });
 
   it('is on with MYNA_LIVE=1 and the token, phone-number id and recipient', () => {

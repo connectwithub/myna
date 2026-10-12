@@ -11,6 +11,8 @@ const RUNTIME_EXPORTS = [
   'AuthError',
   'BusinessProfileApi',
   'BusinessProfileSchema',
+  'BusinessScopedUserIdSchema',
+  'BusinessUsernameUpdateSchema',
   'CloudApiClient',
   'ContactsMessageSchema',
   'ConversationSchema',
@@ -95,8 +97,10 @@ const TESTING_RUNTIME_EXPORTS = ['startFakeGraphApi'];
  */
 type TypeExports = [
   CloudApi.AccountUpdate,
+  CloudApi.Addressed<{ type: 'text' }>,
   CloudApi.AudioMessage,
   CloudApi.BusinessProfile,
+  CloudApi.BusinessUsernameUpdate,
   CloudApi.Classification,
   CloudApi.CloudApiClientOptions,
   CloudApi.ContactsMessage,
@@ -149,6 +153,7 @@ type TypeExports = [
   CloudApi.SendReactionInput,
   CloudApi.SendReplyButtonsInput,
   CloudApi.SendStickerInput,
+  CloudApi.SendTarget,
   CloudApi.SendTemplateInput,
   CloudApi.SendTextInput,
   CloudApi.SendVideoInput,

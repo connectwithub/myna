@@ -10,6 +10,9 @@
  *   MYNA_LIVE_BUSINESS_ACCOUNT_ID   your WhatsApp Business Account id (template tests)
  *   MYNA_LIVE_UNLISTED_TO           a number that is not on the allowed list, to record
  *                                   the allow-list error (optional)
+ *   MYNA_LIVE_TO_USER_ID            the business-scoped user id of that same recipient,
+ *                                   copied from a webhook, to send to `recipient`
+ *                                   (optional)
  *   MYNA_LIVE_TEMPLATE_NAME         an approved template to send (default `hello_world`)
  *   MYNA_LIVE_TEMPLATE_LANGUAGE     its language code (default `en_US`)
  *   MYNA_RECORD=1                   also write scrubbed responses to test/fixtures/
@@ -31,6 +34,8 @@ export interface LiveEnv {
   businessAccountId: string | undefined;
   /** A recipient outside the allowed list, for the allow-list error. `undefined` when not enabled. */
   unlistedTo: string | undefined;
+  /** The recipient's business-scoped user id, for the send to `recipient`. `undefined` when not enabled. */
+  toUserId: string | undefined;
   /** An approved template the template send uses. Not a secret. */
   templateName: string;
   /** The language of `templateName`. Not a secret. */
@@ -54,6 +59,7 @@ export function readLiveEnv(env: NodeJS.ProcessEnv = process.env): LiveEnv {
   const to = env.MYNA_LIVE_TO ?? '';
   const businessAccountId = env.MYNA_LIVE_BUSINESS_ACCOUNT_ID || undefined;
   const unlistedTo = env.MYNA_LIVE_UNLISTED_TO || undefined;
+  const toUserId = env.MYNA_LIVE_TO_USER_ID || undefined;
 
   const enabled = env.MYNA_LIVE === '1' && accessToken !== '' && phoneNumberId !== '' && to !== '';
   const record = enabled && env.MYNA_RECORD === '1';
@@ -69,6 +75,7 @@ export function readLiveEnv(env: NodeJS.ProcessEnv = process.env): LiveEnv {
     to: enabled ? to : '',
     businessAccountId: enabled ? businessAccountId : undefined,
     unlistedTo: enabled ? unlistedTo : undefined,
+    toUserId: enabled ? toUserId : undefined,
     templateName: env.MYNA_LIVE_TEMPLATE_NAME || 'hello_world',
     templateLanguage: env.MYNA_LIVE_TEMPLATE_LANGUAGE || 'en_US',
   };

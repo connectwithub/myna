@@ -1,3 +1,4 @@
+import { BusinessScopedUserIdSchema } from '../../src/schemas/messages.js';
 import { FAKE_DEFAULTS, FAKE_ID_BASES } from '../../src/testing/state.js';
 
 /**
@@ -10,6 +11,8 @@ export interface ScrubSecrets {
   businessAccountId?: string | undefined;
   /** The recipient phone number. */
   to?: string | undefined;
+  /** The recipient's business-scoped user id. */
+  toUserId?: string | undefined;
   /** A recipient outside the test number's allowed list. */
   unlistedTo?: string | undefined;
 }
@@ -34,6 +37,10 @@ export const PLACEHOLDERS = {
   /** A template header sample: Meta returns it as a signed media URL. */
   headerHandle: 'https://media.invalid/header-handle',
   phoneNumber: (n: number) => String(15_550_001_110 + n),
+  /** Shaped like a business-scoped user id, so a scrubbed one still passes its schema. */
+  userId: (n: number) => `US.scrubbed${n}`,
+  /** The same for a parent business-scoped user id, which carries `ENT.` after the period. */
+  parentUserId: (n: number) => `US.ENT.scrubbed${n}`,
   mediaId: (n: number) => String(FAKE_ID_BASES.media + n),
   templateId: (n: number) => String(FAKE_ID_BASES.template + n),
   otherId: (n: number) => String(900_000_000_000_000 + n),
@@ -45,6 +52,8 @@ export const PLACEHOLDERS = {
 
 type Counter =
   | 'phoneNumber'
+  | 'userId'
+  | 'parentUserId'
   | 'mediaId'
   | 'templateId'
   | 'otherId'
@@ -52,13 +61,17 @@ type Counter =
   | 'mediaUrl'
   | 'cursor';
 
+/** A parent business-scoped user id, which has `ENT.` after the country code. */
+const PARENT_USER_ID_PATTERN = /^[A-Z]{2}\.ENT\./;
+
 /** Below this length a value is replaced only where it is the whole string, never inside one. */
 const MIN_SUBSTRING_LENGTH = 6;
 
 /**
  * Replace every private value in a recorded response with a fixed placeholder:
  * the access token (and anything shaped like one), the phone-number and business
- * account ids, recipient and display phone numbers, media and template ids,
+ * account ids, recipient and display phone numbers, business-scoped user ids
+ * (`user_id`, `parent_user_id`, or a user id in `input`), media and template ids,
  * `wamid`s, verified and display names, media URLs, template header samples
  * (`example.header_handle`), paging cursors and links, and `fbtrace_id`. A value found once is also replaced wherever it appears inside
  * another string, such as an id inside an error message.
@@ -78,15 +91,22 @@ export function scrub<T>(value: T, secrets: ScrubSecrets = {}): T {
     if (original === '' || replacements.has(original)) return;
     const n = (counts.get(counter) ?? 0) + 1;
     counts.set(counter, n);
-    add(original, PLACEHOLDERS[counter](n));
+    const placeholder = PLACEHOLDERS[counter](n);
+    // A placeholder met again stays itself, so scrubbing a scrubbed response changes nothing.
+    if (original === placeholder) replacements.set(original, placeholder);
+    else add(original, placeholder);
   };
   const addPhone = (original: string): void => {
     const digits = original.replace(/\D/g, '');
     if (digits.length >= MIN_SUBSTRING_LENGTH) addCounted(digits, 'phoneNumber');
   };
+  const addUserId = (original: string): void => {
+    addCounted(original, PARENT_USER_ID_PATTERN.test(original) ? 'parentUserId' : 'userId');
+  };
 
   if (secrets.to) addPhone(secrets.to);
   if (secrets.unlistedTo) addPhone(secrets.unlistedTo);
+  if (secrets.toUserId) addUserId(secrets.toUserId);
   if (secrets.accessToken) add(secrets.accessToken, PLACEHOLDERS.accessToken);
   if (secrets.phoneNumberId) add(secrets.phoneNumberId, PLACEHOLDERS.phoneNumberId);
   if (secrets.businessAccountId) {
@@ -109,8 +129,16 @@ export function scrub<T>(value: T, secrets: ScrubSecrets = {}): T {
     const parentKey = path.at(-2);
     switch (key) {
       case 'wa_id':
-      case 'input':
         addPhone(node);
+        break;
+      case 'user_id':
+      case 'parent_user_id':
+        addUserId(node);
+        break;
+      case 'input':
+        // The phone number or the user id a message was sent to.
+        if (BusinessScopedUserIdSchema.safeParse(node).success) addUserId(node);
+        else addPhone(node);
         break;
       case 'display_phone_number': {
         add(node, PLACEHOLDERS.displayPhoneNumber);

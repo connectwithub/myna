@@ -374,6 +374,14 @@ export const ERROR_NOTES: ReadonlyMap<string, ErrorNote> = new Map<string, Error
     ),
   ],
   [
+    '131062',
+    note(
+      'Authentication template sent to a business-scoped user id',
+      'Meta does not send one-tap, zero-tap or copy-code authentication templates to a business-scoped user id (BSUID); they need the user’s phone number.',
+      'Do not retry unchanged: send the authentication template to the user’s phone number with send_template. If only the BSUID is known, the user has to share their phone number with the business first.',
+    ),
+  ],
+  [
     '132000',
     note(
       'Wrong number of template parameters',

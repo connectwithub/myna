@@ -9,8 +9,9 @@
  * messages"), the webhook references for `message_template_status_update`,
  * `message_template_quality_update`, `template_category_update`,
  * `account_update`, `phone_number_quality_update`, `phone_number_name_update`
- * and `user_preferences`, "Flows Webhooks" for `nfm_reply`, and Graph API
- * "Webhooks: Getting Started" for the envelope.
+ * and `user_preferences`, "Flows Webhooks" for `nfm_reply`, "Business-scoped
+ * user IDs" for user ids, usernames and `business_username_updates`, and Graph
+ * API "Webhooks: Getting Started" for the envelope.
  *
  * Every object is loose, so fields Meta adds later pass through untouched. A
  * field is required only when Myna relies on it. Messages, interactive replies,
@@ -79,6 +80,7 @@ export const WEBHOOK_FIELDS = [
   'account_update',
   'phone_number_quality_update',
   'phone_number_name_update',
+  'business_username_updates',
   'user_preferences',
 ] as const;
 
@@ -220,9 +222,11 @@ export const WebhookMetadataSchema = z.looseObject({
 export type WebhookMetadata = z.output<typeof WebhookMetadataSchema>;
 
 /**
- * A WhatsApp user who sent a message, from `value.contacts`. A user who has
- * adopted a username may have no `wa_id`: Meta leaves the phone number out when
- * it cannot share it, and `user_id` identifies the user instead.
+ * A WhatsApp user a change is about, from `value.contacts`: the sender of an
+ * inbound message, the recipient of a `sent`, `delivered` or `read` status, or a
+ * user whose marketing preference changed. A user who has adopted a username may
+ * have no `wa_id`: Meta leaves the phone number out when it cannot share it, and
+ * `user_id` identifies the user instead.
  */
 export const InboundContactSchema = z.looseObject({
   /**
@@ -236,12 +240,21 @@ export const InboundContactSchema = z.looseObject({
    * portfolio.
    */
   user_id: z.string().optional(),
+  /**
+   * The user's parent business-scoped user id (`ENT.` after the country code),
+   * shared by every business portfolio enrolled in the same parent account. Sent
+   * only when the business has parent business-scoped user ids enabled.
+   */
+  parent_user_id: z.string().optional(),
   /** The user's WhatsApp profile. */
   profile: z
     .looseObject({
       /** The name the user set in WhatsApp. */
       name: z.string().optional(),
-      /** The user's WhatsApp username, when they have adopted one. */
+      /**
+       * The user's WhatsApp username, when they have adopted one. Absent on `sent`
+       * statuses.
+       */
       username: z.string().optional(),
     })
     .optional(),
@@ -361,6 +374,8 @@ const inbound = {
   from: z.string().optional(),
   /** The sender's business-scoped user id. */
   from_user_id: z.string().optional(),
+  /** The sender's parent business-scoped user id, when parent ids are enabled. */
+  from_parent_user_id: z.string().optional(),
   /** The message id (`wamid.…`). */
   id: z.string().min(1),
   /** When the message was sent, in Unix seconds, as a string. */
@@ -669,16 +684,35 @@ const InboundOrderSchema = z.looseObject({
 // System messages
 const InboundSystemSchema = z.looseObject({
   ...inbound,
-  /** `system`, e.g. the user changed their phone number. */
+  /**
+   * `system`, e.g. the user changed their phone number. A number change gives the
+   * user a new business-scoped user id too; the sender fields of the message may
+   * still name the user as they were before the change.
+   */
   type: z.literal('system'),
   /** What happened. */
   system: z
     .looseObject({
       /** A description of the change. */
       body: z.string().optional(),
-      /** The user's new WhatsApp id, for a number change. */
+      /**
+       * The user's new phone number, for a number change. Absent when Meta cannot
+       * share it, the usual case for `user_changed_user_id`.
+       */
       wa_id: z.string().optional(),
-      /** The kind of change, e.g. `user_changed_number`. */
+      /** The user's new business-scoped user id, for a number change. */
+      user_id: z.string().optional(),
+      /** The user's new parent business-scoped user id, when parent ids are enabled. */
+      parent_user_id: z.string().optional(),
+      /** The user's business-scoped user id before the change. */
+      previous_user_id: z.string().optional(),
+      /** The user's parent business-scoped user id before the change, when enabled. */
+      previous_parent_user_id: z.string().optional(),
+      /**
+       * The kind of change. For a phone number change: `user_changed_number` when
+       * the new number can be shared, `user_changed_user_id` when only the new
+       * business-scoped user id can be. Other values pass through as sent.
+       */
       type: z.string().optional(),
     })
     .optional(),
@@ -837,8 +871,18 @@ const statusFields = {
    * number; `recipient_user_id` is there instead.
    */
   recipient_id: z.string().optional(),
-  /** The recipient's business-scoped user id. */
+  /**
+   * The recipient's business-scoped user id. Absent on a `failed` status of a
+   * message sent to a phone number.
+   */
   recipient_user_id: z.string().optional(),
+  /** The recipient's parent business-scoped user id, when parent ids are enabled. */
+  recipient_parent_user_id: z.string().optional(),
+  /**
+   * `individual`, or `group` for a message sent to a group, whose `recipient_id`
+   * is then the group's id rather than a user's.
+   */
+  recipient_type: z.string().optional(),
   /** The `biz_opaque_callback_data` the message was sent with. */
   biz_opaque_callback_data: z.string().optional(),
   /** The conversation, when Meta sends one. */
@@ -905,7 +949,11 @@ export const MessagesChangeValueSchema = z.looseObject({
   messaging_product: z.string().optional(),
   /** The business phone number the change is about. */
   metadata: WebhookMetadataSchema,
-  /** The senders of `messages`. Absent for system messages and statuses. */
+  /**
+   * The users the change is about: the senders of `messages`, and the recipients
+   * of `sent`, `delivered` and `read` statuses. Absent for system messages,
+   * `failed` statuses and errors.
+   */
   contacts: z.array(InboundContactSchema).optional(),
   /** Messages users sent. */
   messages: z.array(InboundMessageSchema).optional(),
@@ -1086,6 +1134,35 @@ export const PhoneNumberNameUpdateSchema = z.looseObject({
 export type PhoneNumberNameUpdate = z.output<typeof PhoneNumberNameUpdateSchema>;
 
 /**
+ * The `value` of a `business_username_updates` change: the username of a
+ * business phone number changed status. Like the other phone number fields, it
+ * names the number only by its display form.
+ */
+export const BusinessUsernameUpdateSchema = z.looseObject({
+  /** The business number's display form. */
+  display_phone_number: z.string(),
+  /** The username whose status changed. Absent when `status` is `deleted`. */
+  username: z.string().optional(),
+  /**
+   * `approved`: visible to WhatsApp users, after a reservation, a change in the
+   * WhatsApp Business app, or a Meta revocation that replaced the username with
+   * a generated one. `reserved`: held for the number, not yet visible.
+   * `deleted`: deleted in the WhatsApp Business app, or revoked by Meta (see
+   * `context`).
+   */
+  status: z.string(),
+  /** Why, when Meta says: `revoked` when Meta revoked the username. */
+  context: z.string().optional(),
+});
+
+/**
+ * A business username status change, unknown fields included.
+ *
+ * @useDeclaredType
+ */
+export type BusinessUsernameUpdate = z.output<typeof BusinessUsernameUpdateSchema>;
+
+/**
  * The `value` of a `user_preferences` change: users stopped or resumed
  * marketing messages from the business. Honour a `stop` before sending the next
  * marketing template; Meta otherwise rejects it with error 131050.
@@ -1104,6 +1181,8 @@ export const UserPreferencesUpdateSchema = z.looseObject({
       wa_id: z.string().optional(),
       /** The user's business-scoped user id. */
       user_id: z.string().optional(),
+      /** The user's parent business-scoped user id, when parent ids are enabled. */
+      parent_user_id: z.string().optional(),
       /** What the preference is about: `marketing_messages`. */
       category: z.string(),
       /** `stop` or `resume`. */
@@ -1169,6 +1248,10 @@ export const WebhookChangeSchema = taggedUnion(
       PhoneNumberQualityUpdateSchema,
     ),
     phone_number_name_update: fieldChange('phone_number_name_update', PhoneNumberNameUpdateSchema),
+    business_username_updates: fieldChange(
+      'business_username_updates',
+      BusinessUsernameUpdateSchema,
+    ),
     user_preferences: fieldChange('user_preferences', UserPreferencesUpdateSchema),
   } satisfies Record<WebhookField, z.ZodType>,
   OtherChangeSchema,

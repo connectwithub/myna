@@ -23,7 +23,12 @@ function messages(context: FakeContext): void {
   send(context);
 }
 
-/** Validate a send, apply the allow list and the template check, accept it. */
+/**
+ * Validate a send, apply the allow list and the template checks, accept it. The
+ * validation is `OutboundMessageSchema`'s, so a send naming both `to` and
+ * `recipient` is refused with 100, where Meta would accept it and use `to`. With
+ * an allow list set, a send by `recipient` is refused with 131030 too.
+ */
 function send({ state, req, res }: FakeContext): void {
   const parsed = OutboundMessageSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -31,9 +36,17 @@ function send({ state, req, res }: FakeContext): void {
     return;
   }
   const message = parsed.data;
+  // The schema lets exactly one of the two through.
+  const to = message.to === undefined ? undefined : normalisePhone(message.to);
+  const recipient = message.recipient;
 
-  const to = normalisePhone(message.to);
-  if (state.allowedRecipients && !state.allowedRecipients.includes(to)) {
+  // A test number's allow list holds phone numbers, and a test number does not
+  // deliver to business-scoped user ids, so once the list is set a `recipient` is
+  // refused as well.
+  const refused =
+    state.allowedRecipients !== undefined &&
+    (recipient !== undefined || (to !== undefined && !state.allowedRecipients.includes(to)));
+  if (refused) {
     sendError(res, 400, {
       code: 131030,
       type: 'OAuthException',
@@ -49,8 +62,8 @@ function send({ state, req, res }: FakeContext): void {
 
   if (message.type === 'template' && state.strictTemplates) {
     const { name, language } = message.template;
-    const known = state.templates.some((t) => t.name === name && t.language === language.code);
-    if (!known) {
+    const template = state.templates.find((t) => t.name === name && t.language === language.code);
+    if (!template) {
       sendError(res, 404, {
         code: 132001,
         type: 'OAuthException',
@@ -58,6 +71,18 @@ function send({ state, req, res }: FakeContext): void {
         error_data: {
           messaging_product: 'whatsapp',
           details: `template name (${name}) does not exist in ${language.code}`,
+        },
+      });
+      return;
+    }
+    if (recipient !== undefined && template.category === 'AUTHENTICATION') {
+      sendError(res, 400, {
+        code: 131062,
+        type: 'OAuthException',
+        message: '(#131062) Business-scoped User ID (BSUID) recipients are not supported',
+        error_data: {
+          messaging_product: 'whatsapp',
+          details: 'Business-scoped User ID (BSUID) recipients are not supported for this message.',
         },
       });
       return;
@@ -71,11 +96,11 @@ function send({ state, req, res }: FakeContext): void {
     payload: message,
     acceptedAt: new Date(),
   });
-  sendJson(res, 200, {
-    messaging_product: 'whatsapp',
-    contacts: [{ input: message.to, wa_id: to }],
-    messages: [{ id }],
-  });
+  // As Meta answers: the WhatsApp id for a phone number, the id itself for a
+  // business-scoped user id, never both.
+  const contact =
+    to === undefined ? { input: recipient, user_id: recipient } : { input: message.to, wa_id: to };
+  sendJson(res, 200, { messaging_product: 'whatsapp', contacts: [contact], messages: [{ id }] });
 }
 
 /**

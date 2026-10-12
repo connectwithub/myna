@@ -124,11 +124,18 @@ export interface FakeState {
   readonly accessToken: string;
   readonly phoneNumberId: string;
   readonly businessAccountId: string;
-  /** Allowed recipients without a leading `+`; `undefined` accepts everyone. */
+  /**
+   * Phone numbers allowed in `to`, without a leading `+`. Once set, a send by
+   * `recipient` is refused with 131030 too, as on a Meta test number; `undefined`
+   * accepts everyone.
+   */
   readonly allowedRecipients: ReadonlyArray<string> | undefined;
   /** Page size of a template list request that sends no `limit`. */
   readonly templatePageSize: number;
-  /** Answer a template send that names an unknown template or language with 132001. */
+  /**
+   * Answer a template send that names an unknown template or language with 132001,
+   * and an authentication template sent to a `recipient` with 131062.
+   */
   readonly strictTemplates: boolean;
 
   /** Sends accepted, in order. */

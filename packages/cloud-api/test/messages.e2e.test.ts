@@ -10,7 +10,7 @@ import {
   ValidationError,
 } from '../src/index.js';
 import type { SendInputBase, SentMessage } from '../src/resources/messages.js';
-import { OutboundMessageSchema } from '../src/schemas/messages.js';
+import { OutboundMessageSchema, type SendTarget } from '../src/schemas/messages.js';
 import { type FakeGraphApi, startFakeGraphApi } from '../src/testing/index.js';
 
 // End to end over real HTTP against the fake Graph API.
@@ -124,6 +124,7 @@ describe('send text end to end', () => {
 
 describe('message helpers end to end', () => {
   const TO = '15550001111';
+  const USER_ID = 'US.4821093716550274';
   let graph: FakeGraphApi;
   let wa: CloudApiClient;
 
@@ -162,20 +163,26 @@ describe('message helpers end to end', () => {
   }
 
   type Extras = Pick<SendInputBase, 'replyTo' | 'callbackData'>;
+  /** Where a helper sends unless a case says otherwise. */
+  const BY_PHONE: SendTarget = { to: TO };
   const helpers: ReadonlyArray<
     [
       helper: string,
       type: string,
-      send: (wa: CloudApiClient, extras: Extras) => Promise<SentMessage>,
+      send: (wa: CloudApiClient, extras: Extras, target?: SendTarget) => Promise<SentMessage>,
     ]
   > = [
-    ['sendText', 'text', (wa, x) => wa.messages.sendText({ to: TO, body: 'Hello', ...x })],
+    [
+      'sendText',
+      'text',
+      (wa, x, t = BY_PHONE) => wa.messages.sendText({ ...t, body: 'Hello', ...x }),
+    ],
     [
       'sendTemplate',
       'template',
-      (wa, x) =>
+      (wa, x, t = BY_PHONE) =>
         wa.messages.sendTemplate({
-          to: TO,
+          ...t,
           name: 'order_update',
           language: 'en_US',
           body: ['Ana'],
@@ -185,35 +192,36 @@ describe('message helpers end to end', () => {
     [
       'sendImage',
       'image',
-      (wa, x) => wa.messages.sendImage({ to: TO, link: 'https://example.com/a.png', ...x }),
+      (wa, x, t = BY_PHONE) =>
+        wa.messages.sendImage({ ...t, link: 'https://example.com/a.png', ...x }),
     ],
     [
       'sendVideo',
       'video',
-      (wa, x) => wa.messages.sendVideo({ to: TO, id: '300000000000001', ...x }),
+      (wa, x, t = BY_PHONE) => wa.messages.sendVideo({ ...t, id: '300000000000001', ...x }),
     ],
     [
       'sendDocument',
       'document',
-      (wa, x) =>
-        wa.messages.sendDocument({ to: TO, id: '300000000000002', filename: 'a.pdf', ...x }),
+      (wa, x, t = BY_PHONE) =>
+        wa.messages.sendDocument({ ...t, id: '300000000000002', filename: 'a.pdf', ...x }),
     ],
     [
       'sendAudio',
       'audio',
-      (wa, x) => wa.messages.sendAudio({ to: TO, id: '300000000000003', ...x }),
+      (wa, x, t = BY_PHONE) => wa.messages.sendAudio({ ...t, id: '300000000000003', ...x }),
     ],
     [
       'sendSticker',
       'sticker',
-      (wa, x) => wa.messages.sendSticker({ to: TO, id: '300000000000004', ...x }),
+      (wa, x, t = BY_PHONE) => wa.messages.sendSticker({ ...t, id: '300000000000004', ...x }),
     ],
     [
       'sendReplyButtons',
       'interactive',
-      (wa, x) =>
+      (wa, x, t = BY_PHONE) =>
         wa.messages.sendReplyButtons({
-          to: TO,
+          ...t,
           body: 'Still coming?',
           buttons: [{ id: 'yes', title: 'Yes' }],
           ...x,
@@ -222,9 +230,9 @@ describe('message helpers end to end', () => {
     [
       'sendList',
       'interactive',
-      (wa, x) =>
+      (wa, x, t = BY_PHONE) =>
         wa.messages.sendList({
-          to: TO,
+          ...t,
           body: 'Pick a slot',
           buttonText: 'Slots',
           sections: [{ rows: [{ id: 'am', title: 'Morning' }] }],
@@ -234,9 +242,9 @@ describe('message helpers end to end', () => {
     [
       'sendCtaUrl',
       'interactive',
-      (wa, x) =>
+      (wa, x, t = BY_PHONE) =>
         wa.messages.sendCtaUrl({
-          to: TO,
+          ...t,
           body: 'Track it here',
           displayText: 'Track',
           url: 'https://example.com/track',
@@ -246,9 +254,9 @@ describe('message helpers end to end', () => {
     [
       'sendReaction',
       'reaction',
-      (wa, x) =>
+      (wa, x, t = BY_PHONE) =>
         wa.messages.sendReaction({
-          to: TO,
+          ...t,
           messageId: 'wamid.IN',
           emoji: '\u{1F44D}',
           callbackData: x.callbackData,
@@ -257,13 +265,14 @@ describe('message helpers end to end', () => {
     [
       'sendLocation',
       'location',
-      (wa, x) => wa.messages.sendLocation({ to: TO, latitude: 51.5, longitude: -0.12, ...x }),
+      (wa, x, t = BY_PHONE) =>
+        wa.messages.sendLocation({ ...t, latitude: 51.5, longitude: -0.12, ...x }),
     ],
     [
       'sendContacts',
       'contacts',
-      (wa, x) =>
-        wa.messages.sendContacts({ to: TO, contacts: [{ name: { formatted_name: 'Ana' } }], ...x }),
+      (wa, x, t = BY_PHONE) =>
+        wa.messages.sendContacts({ ...t, contacts: [{ name: { formatted_name: 'Ana' } }], ...x }),
     ],
   ];
 
@@ -277,8 +286,158 @@ describe('message helpers end to end', () => {
       expect(body.type).toBe(type);
       expect(graph.accepted).toHaveLength(1);
       expect(graph.accepted[0]?.id).toBe(sent.id);
+      expect(sent).toMatchObject({ waId: TO, userId: undefined });
     },
   );
+
+  it.each(helpers)('%s refuses both to and recipient without a request', async (_h, _t, send) => {
+    const both = { to: TO, recipient: USER_ID } as unknown as SendTarget;
+    await expectRejected(send(wa, {}, both), ['recipient']);
+  });
+
+  it.each(helpers)(
+    '%s refuses neither to nor recipient without a request',
+    async (_h, _t, send) => {
+      await expectRejected(send(wa, {}, {} as unknown as SendTarget), ['to']);
+    },
+  );
+
+  describe('business-scoped user ids', () => {
+    it('refuses a phone number outside the list with 131030 and records no send', async () => {
+      const unlisted = await wa.messages
+        .sendText({ to: '15559998888', body: 'hi' })
+        .catch((e: unknown) => e);
+      expect(unlisted).toBeInstanceOf(RecipientError);
+      expect(unlisted).toMatchObject({ code: 131030 });
+      expect(graph.accepted).toEqual([]);
+    });
+
+    it('refuses a business-scoped user id with 131030 while the list is set', async () => {
+      const refused = await wa.messages
+        .sendText({ recipient: USER_ID, body: 'hi' })
+        .catch((e: unknown) => e);
+      expect(refused).toBeInstanceOf(RecipientError);
+      expect(refused).toMatchObject({ code: 131030, retryable: false });
+      expect(graph.accepted).toEqual([]);
+    });
+
+    it('are refused before the network when they are not a business-scoped user id', async () => {
+      await expectRejected(wa.messages.sendText({ recipient: '15550001111', body: 'hi' }), [
+        'recipient',
+      ]);
+    });
+  });
+
+  describe('business-scoped user ids with no allow list', () => {
+    let graph: FakeGraphApi;
+    let wa: CloudApiClient;
+
+    beforeAll(async () => {
+      graph = await startFakeGraphApi();
+    });
+    afterAll(() => graph.close());
+    beforeEach(() => {
+      graph.reset();
+      wa = new CloudApiClient({
+        accessToken: graph.accessToken,
+        phoneNumberId: graph.phoneNumberId,
+        baseUrl: graph.baseUrl,
+        retry: { baseDelayMs: 0, maxDelayMs: 5 },
+      });
+    });
+
+    /** The body the fake received for the only request so far. */
+    function sentBody(): Record<string, unknown> {
+      expect(graph.requests).toHaveLength(1);
+      return graph.requests[0]?.body as Record<string, unknown>;
+    }
+
+    /** POST straight to the fake, skipping the client's own validation. */
+    async function post<Answer>(body: unknown): Promise<{ status: number; body: Answer }> {
+      const response = await fetch(`${graph.baseUrl}/v25.0/${graph.phoneNumberId}/messages`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${graph.accessToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: (await response.json()) as Answer };
+    }
+
+    const text = { messaging_product: 'whatsapp', type: 'text', text: { body: 'hi' } };
+
+    it('sends to a business-scoped user id when no allow list is set', async () => {
+      const sent = await wa.messages.sendText({ recipient: 'US.9000000000000001', body: 'hi' });
+      expect(sent.userId).toBe('US.9000000000000001');
+      expect(graph.accepted).toHaveLength(1);
+    });
+
+    it.each(helpers)(
+      '%s sends a %s message to a business-scoped user id in recipient, without to',
+      async (_h, type, send) => {
+        const sent = await send(wa, {}, { recipient: USER_ID });
+
+        const body = sentBody();
+        expect(OutboundMessageSchema.parse(body)).toMatchObject({ type, recipient: USER_ID });
+        expect(body).not.toHaveProperty('to');
+        expect(graph.accepted[0]?.id).toBe(sent.id);
+        expect(sent).toMatchObject({ userId: USER_ID, waId: undefined });
+        expect(sent.response.contacts).toEqual([{ input: USER_ID, user_id: USER_ID }]);
+      },
+    );
+
+    it.each(helpers)(
+      '%s keeps callbackData and replyTo when sending to a recipient',
+      async (helper, _t, send) => {
+        await send(wa, { replyTo: 'wamid.PREV', callbackData: 'order-42' }, { recipient: USER_ID });
+
+        const body = sentBody();
+        expect(body).toMatchObject({ recipient: USER_ID, biz_opaque_callback_data: 'order-42' });
+        expect(body).not.toHaveProperty('to');
+        if (helper === 'sendReaction') expect(body).not.toHaveProperty('context');
+        else expect(body.context).toEqual({ message_id: 'wamid.PREV' });
+      },
+    );
+
+    it('go through the raw send with recipient on the wire and no to', async () => {
+      const message = {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        recipient: USER_ID,
+        type: 'text',
+        text: { body: 'Hello' },
+      } as const;
+      const sent = await wa.messages.send(message);
+
+      expect(graph.requests[0]?.body).toEqual(message);
+      expect(sent).toMatchObject({ userId: USER_ID, waId: undefined });
+    });
+
+    it('can be a parent business-scoped user id, which carries an ENT segment', async () => {
+      const parentScoped = 'US.ENT.4821093716550274';
+      const sent = await wa.messages.sendText({ recipient: parentScoped, body: 'hi' });
+      expect(sent.userId).toBe(parentScoped);
+      expect(sentBody()).toMatchObject({ recipient: parentScoped });
+    });
+
+    it('answers a send to recipient with the id as input and user_id, and no wa_id', async () => {
+      const answer = await post<{
+        messaging_product: string;
+        contacts: Array<Record<string, unknown>>;
+        messages: Array<{ id: string }>;
+      }>({ ...text, recipient: USER_ID });
+
+      expect(answer.status).toBe(200);
+      expect(answer.body).toEqual({
+        messaging_product: 'whatsapp',
+        contacts: [{ input: USER_ID, user_id: USER_ID }],
+        messages: [{ id: graph.accepted[0]?.id }],
+      });
+      expect(answer.body.contacts[0]).not.toHaveProperty('wa_id');
+      expect(graph.requests[0]?.body).not.toHaveProperty('to');
+    });
+  });
 
   it.each(helpers)(
     '%s maps callbackData and replyTo onto the envelope',
@@ -649,7 +808,9 @@ describe('message helpers end to end', () => {
     type ErrorAnswer = { error: { code: number; error_data: { details: string } } };
 
     /** POST straight to the fake, skipping the client's own validation. */
-    async function post(body: unknown): Promise<{ status: number; body: ErrorAnswer }> {
+    async function post<Answer = ErrorAnswer>(
+      body: unknown,
+    ): Promise<{ status: number; body: Answer }> {
       const response = await fetch(`${graph.baseUrl}/v25.0/${graph.phoneNumberId}/messages`, {
         method: 'POST',
         headers: {
@@ -658,7 +819,7 @@ describe('message helpers end to end', () => {
         },
         body: JSON.stringify(body),
       });
-      return { status: response.status, body: (await response.json()) as ErrorAnswer };
+      return { status: response.status, body: (await response.json()) as Answer };
     }
 
     it('answers a send the schema rejects with 100 and the field in details', async () => {
@@ -685,6 +846,46 @@ describe('message helpers end to end', () => {
         /^template\.components\.0\.parameters\.0\.payload: /,
       );
       expect(graph.accepted).toEqual([]);
+    });
+
+    describe('for a business-scoped user id', () => {
+      const text = { messaging_product: 'whatsapp', type: 'text', text: { body: 'hi' } };
+
+      it('answers a send to a phone number as before, with wa_id and no user_id', async () => {
+        const answer = await post<{ contacts: Array<Record<string, unknown>> }>({
+          ...text,
+          to: `+${TO}`,
+        });
+
+        expect(answer.status).toBe(200);
+        expect(answer.body.contacts).toEqual([{ input: `+${TO}`, wa_id: TO }]);
+      });
+
+      it('refuses a send naming both to and recipient with 100, although Meta accepts it', async () => {
+        const answer = await post({ ...text, to: TO, recipient: USER_ID });
+
+        expect(answer.status).toBe(400);
+        expect(answer.body.error.code).toBe(100);
+        expect(answer.body.error.error_data.details).toMatch(/^(to|recipient): /);
+        expect(graph.accepted).toEqual([]);
+      });
+
+      it('refuses a send naming neither with 100', async () => {
+        const answer = await post(text);
+
+        expect(answer.status).toBe(400);
+        expect(answer.body.error.code).toBe(100);
+        expect(answer.body.error.error_data.details).toMatch(/^(to|recipient): /);
+        expect(graph.accepted).toEqual([]);
+      });
+
+      it('refuses a recipient that is not shaped like a business-scoped user id with 100', async () => {
+        const answer = await post({ ...text, recipient: TO });
+
+        expect(answer.status).toBe(400);
+        expect(answer.body.error.error_data.details).toMatch(/^recipient: /);
+        expect(graph.accepted).toEqual([]);
+      });
     });
 
     it('answers a mark-as-read request without a message id with 100', async () => {
@@ -806,6 +1007,20 @@ describe('template sends against a fake with strict templates', () => {
           category: 'UTILITY',
           components: [{ type: 'BODY', text: 'Hi {{1}}' }],
         },
+        {
+          id: '400000000000002',
+          name: 'login_code',
+          language: 'en_US',
+          status: 'APPROVED',
+          category: 'AUTHENTICATION',
+          components: [
+            { type: 'BODY', add_security_recommendation: true },
+            {
+              type: 'BUTTONS',
+              buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: 'Copy code' }],
+            },
+          ],
+        },
       ],
     });
     wa = new CloudApiClient({
@@ -838,5 +1053,53 @@ describe('template sends against a fake with strict templates', () => {
     expect(error).toBeInstanceOf(TemplateError);
     expect(error).toMatchObject({ code: 132001 });
     expect(graph.accepted).toEqual([]);
+  });
+
+  describe('an authentication template', () => {
+    const login = { name: 'login_code', language: 'en_US', body: ['482913'] };
+    const USER_ID = 'US.4821093716550274';
+
+    it('is accepted by phone number', async () => {
+      const sent = await wa.messages.sendTemplate({ to: '15550001111', ...login });
+      expect(sent.waId).toBe('15550001111');
+      expect(graph.accepted).toHaveLength(1);
+    });
+
+    it('is refused for a business-scoped user id with 131062 as a RecipientError', async () => {
+      const error = await wa.messages
+        .sendTemplate({ recipient: USER_ID, ...login })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(RecipientError);
+      expect(error).toMatchObject({ code: 131062, retryable: false });
+      expect(graph.accepted).toEqual([]);
+    });
+
+    it('is not what makes other templates refuse a business-scoped user id', async () => {
+      const sent = await wa.messages.sendTemplate({
+        recipient: USER_ID,
+        name: 'order_update',
+        language: 'en_US',
+        body: ['Ana'],
+      });
+      expect(sent.userId).toBe(USER_ID);
+      expect(graph.accepted).toHaveLength(1);
+    });
+
+    it('is not refused for a business-scoped user id when the fake is not strict', async () => {
+      const lenient = await startFakeGraphApi();
+      try {
+        const client = new CloudApiClient({
+          accessToken: lenient.accessToken,
+          phoneNumberId: lenient.phoneNumberId,
+          baseUrl: lenient.baseUrl,
+          retry: false,
+        });
+        const sent = await client.messages.sendTemplate({ recipient: USER_ID, ...login });
+        expect(sent.userId).toBe(USER_ID);
+      } finally {
+        await lenient.close();
+      }
+    });
   });
 });

@@ -81,8 +81,10 @@ export {
   UploadMediaResponseSchema,
 } from './schemas/media.js';
 export {
+  type Addressed,
   type AudioMessage,
   AudioMessageSchema,
+  BusinessScopedUserIdSchema,
   type ContactsMessage,
   ContactsMessageSchema,
   type DocumentMessage,
@@ -103,6 +105,7 @@ export {
   ReplyContextSchema,
   type SendMessageResponse,
   SendMessageResponseSchema,
+  type SendTarget,
   type StickerMessage,
   StickerMessageSchema,
   type TemplateMessage,
@@ -133,6 +136,8 @@ export {
 export {
   type AccountUpdate,
   AccountUpdateSchema,
+  type BusinessUsernameUpdate,
+  BusinessUsernameUpdateSchema,
   type Conversation,
   ConversationSchema,
   DELIVERY_STATUS_RANK,

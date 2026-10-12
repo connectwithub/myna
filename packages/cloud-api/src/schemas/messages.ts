@@ -6,14 +6,35 @@ import { LIMITS } from './limits.js';
 // ---------------------------------------------------------------------------
 
 /**
- * A recipient as Meta accepts it: a phone number in international format (with
- * or without the leading `+`) or a WhatsApp id. Meta is the authority on
- * whether the number is reachable, so this checks shape only.
+ * A recipient's phone number as Meta accepts it in `to`: international format
+ * (with or without the leading `+`) or a WhatsApp id. Meta is the authority on
+ * whether the number is reachable, so this checks shape only. A business-scoped
+ * user id goes in `recipient` instead (see {@link BusinessScopedUserIdSchema}).
  */
 export const RecipientSchema = z
   .string()
   .trim()
   .regex(/^\+?\d{6,20}$/, 'expected a phone number in international format, digits only');
+
+/**
+ * A business-scoped user id (BSUID) as Meta accepts it in `recipient`: the
+ * user's two-letter ISO 3166 country code and a period, then up to 128 letters
+ * and digits. A parent BSUID, shared by the business portfolios enrolled in one
+ * parent account, has `ENT.` after the period. Webhooks carry them as `user_id`
+ * and `parent_user_id`.
+ *
+ * Send the id whole, as Meta sent it: a request with the country code or the
+ * period changed or left out fails. A BSUID belongs to one business portfolio,
+ * so only that portfolio's phone numbers can message it. Meta is the authority
+ * on whether the user exists, so this checks shape only.
+ */
+export const BusinessScopedUserIdSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[A-Z]{2}\.(?:ENT\.)?[A-Za-z0-9]{1,128}$/,
+    'expected a business-scoped user id: a country code, a period and up to 128 letters and digits',
+  );
 
 /** Quote an earlier message, shown as a reply bubble. */
 export const ReplyContextSchema = z.looseObject({
@@ -21,18 +42,83 @@ export const ReplyContextSchema = z.looseObject({
   message_id: z.string().min(1),
 });
 
+/**
+ * Who a message goes to, as both Myna's send helpers and Meta's wire format name
+ * it: a phone number in `to`, or a business-scoped user id in `recipient`.
+ * Exactly one of the two.
+ *
+ * Meta accepts both and then sends to `to`, ignoring `recipient`. Myna refuses
+ * both instead, so a message never goes somewhere other than the code says.
+ *
+ * One-tap, zero-tap and copy-code authentication templates need `to`: Meta
+ * refuses them by `recipient` with error 131062. A send does not carry the
+ * template's category, so Myna cannot check this before sending.
+ */
+export type SendTarget =
+  | {
+      /** The recipient's phone number in international format, or WhatsApp id. */
+      to: string;
+      /** Not allowed together with `to`. */
+      recipient?: undefined;
+    }
+  | {
+      /**
+       * The recipient's business-scoped user id or parent BSUID, whole (see
+       * {@link BusinessScopedUserIdSchema}). Meta refuses one-tap, zero-tap and
+       * copy-code authentication templates sent this way with error 131062.
+       */
+      recipient: string;
+      /** Not allowed together with `recipient`. */
+      to?: undefined;
+    };
+
+/**
+ * The wire format of a message type, `Message`, with exactly one of `to` and
+ * `recipient`, as in {@link SendTarget}. The schema of each message type takes
+ * either field, both or neither; {@link OutboundMessageSchema}, which
+ * `MessagesApi.send` validates with, takes exactly one.
+ */
+export type Addressed<Message> = Message extends unknown
+  ? { [K in keyof Message as K extends keyof SendTarget ? never : K]: Message[K] } & SendTarget
+  : never;
+
 const envelope = {
   /** Always `whatsapp`. */
   messaging_product: z.literal('whatsapp'),
   /** `individual`, the only recipient type the Cloud API sends to. */
   recipient_type: z.literal('individual').optional(),
-  /** The recipient's phone number in international format, or WhatsApp id. */
-  to: RecipientSchema,
+  /** The recipient's phone number in international format, or WhatsApp id. Not with `recipient`. */
+  to: RecipientSchema.optional(),
+  /**
+   * The recipient's business-scoped user id or parent BSUID. Not with `to`. Meta
+   * refuses one-tap, zero-tap and copy-code authentication templates sent this
+   * way with error 131062.
+   */
+  recipient: BusinessScopedUserIdSchema.optional(),
   /** Quote an earlier message, shown as a reply bubble. */
   context: ReplyContextSchema.optional(),
   /** Free-form tag echoed back in status webhooks for this message. */
   biz_opaque_callback_data: z.string().max(LIMITS.callbackData).optional(),
 };
+
+/**
+ * Exactly one of `to` and `recipient`. Meta takes both and sends to `to`, so a
+ * message naming both would not go where it seems to; one naming neither goes
+ * nowhere. Either way both fields get an issue that says why.
+ */
+function checkTarget(
+  message: { to?: string | undefined; recipient?: string | undefined },
+  ctx: z.RefinementCtx,
+): void {
+  const hasTo = message.to !== undefined;
+  const hasRecipient = message.recipient !== undefined;
+  if (hasTo !== hasRecipient) return;
+  const reason = hasTo
+    ? 'expected to or recipient, not both: Meta would send to to and ignore recipient'
+    : 'expected a phone number in to or a business-scoped user id in recipient';
+  ctx.addIssue({ code: 'custom', message: reason, path: ['to'] });
+  ctx.addIssue({ code: 'custom', message: reason, path: ['recipient'] });
+}
 
 /** An absolute `https:` URL. Meta fetches it itself; plain `http:` and `data:` links fail. */
 const HttpsUrlSchema = z.string().refine(isHttpsUrl, 'expected an absolute https: URL');
@@ -71,7 +157,10 @@ function openUnion<Key extends string, Known extends Record<string, z.ZodType>>(
 // Text messages
 // ---------------------------------------------------------------------------
 
-/** A plain text message. */
+/**
+ * A plain text message.
+ * {@link OutboundMessageSchema} also requires exactly one of `to` and `recipient`.
+ */
 export const TextMessageSchema = z.looseObject({
   ...envelope,
   /** `text`. */
@@ -113,7 +202,10 @@ const CaptionedMediaSchema = z
   })
   .refine(hasOneSource, ONE_SOURCE);
 
-/** An image message: JPEG or PNG, with an optional caption. */
+/**
+ * An image message: JPEG or PNG, with an optional caption.
+ * {@link OutboundMessageSchema} also requires exactly one of `to` and `recipient`.
+ */
 export const ImageMessageSchema = z.looseObject({
   ...envelope,
   /** `image`. */
@@ -122,7 +214,10 @@ export const ImageMessageSchema = z.looseObject({
   image: CaptionedMediaSchema,
 });
 
-/** A video message, with an optional caption. */
+/**
+ * A video message, with an optional caption.
+ * {@link OutboundMessageSchema} also requires exactly one of `to` and `recipient`.
+ */
 export const VideoMessageSchema = z.looseObject({
   ...envelope,
   /** `video`. */
@@ -131,7 +226,10 @@ export const VideoMessageSchema = z.looseObject({
   video: CaptionedMediaSchema,
 });
 
-/** A document message. `filename` sets the name and icon the recipient sees. */
+/**
+ * A document message. `filename` sets the name and icon the recipient sees.
+ * {@link OutboundMessageSchema} also requires exactly one of `to` and `recipient`.
+ */
 export const DocumentMessageSchema = z.looseObject({
   ...envelope,
   /** `document`. */
@@ -148,7 +246,10 @@ export const DocumentMessageSchema = z.looseObject({
     .refine(hasOneSource, ONE_SOURCE),
 });
 
-/** An audio message. `voice: true` sends an Ogg/Opus file as a voice message. No caption. */
+/**
+ * An audio message. `voice: true` sends an Ogg/Opus file as a voice message. No caption.
+ * {@link OutboundMessageSchema} also requires exactly one of `to` and `recipient`.
+ */
 export const AudioMessageSchema = z.looseObject({
   ...envelope,
   /** `audio`. */
@@ -163,7 +264,10 @@ export const AudioMessageSchema = z.looseObject({
     .refine(hasOneSource, ONE_SOURCE),
 });
 
-/** A sticker message: a WebP image. No caption. */
+/**
+ * A sticker message: a WebP image. No caption.
+ * {@link OutboundMessageSchema} also requires exactly one of `to` and `recipient`.
+ */
 export const StickerMessageSchema = z.looseObject({
   ...envelope,
   /** `sticker`. */
@@ -200,7 +304,10 @@ const LocationObjectSchema = z.looseObject({
   address: z.string().optional(),
 });
 
-/** A location pin. */
+/**
+ * A location pin.
+ * {@link OutboundMessageSchema} also requires exactly one of `to` and `recipient`.
+ */
 export const LocationMessageSchema = z.looseObject({
   ...envelope,
   /** `location`. */
@@ -364,6 +471,7 @@ const TemplateComponentSchema = openUnion('type', {
  * A template message. `components` fills the template's variables: one header,
  * one body and one entry per button that takes a value, each button with its
  * `index`. Component and parameter types not listed here pass through as given.
+ * {@link OutboundMessageSchema} also requires exactly one of `to` and `recipient`.
  */
 export const TemplateMessageSchema = z.looseObject({
   ...envelope,
@@ -651,7 +759,10 @@ const FlowSchema = z.looseObject({
   }),
 });
 
-/** An interactive message: reply buttons, a list, a CTA URL button or a flow. */
+/**
+ * An interactive message: reply buttons, a list, a CTA URL button or a flow.
+ * {@link OutboundMessageSchema} also requires exactly one of `to` and `recipient`.
+ */
 export const InteractiveMessageSchema = z.looseObject({
   ...envelope,
   /** `interactive`. */
@@ -669,7 +780,10 @@ export const InteractiveMessageSchema = z.looseObject({
 // Reaction messages
 // ---------------------------------------------------------------------------
 
-/** An emoji reaction to a message the user sent. An empty `emoji` removes the reaction. */
+/**
+ * An emoji reaction to a message the user sent. An empty `emoji` removes the reaction.
+ * {@link OutboundMessageSchema} also requires exactly one of `to` and `recipient`.
+ */
 export const ReactionMessageSchema = z.looseObject({
   ...envelope,
   /** `reaction`. */
@@ -738,7 +852,10 @@ const ContactSchema = z.looseObject({
     .optional(),
 });
 
-/** One or more contact cards. Every field besides `name.formatted_name` passes through as given. */
+/**
+ * One or more contact cards. Every field besides `name.formatted_name` passes through as given.
+ * {@link OutboundMessageSchema} also requires exactly one of `to` and `recipient`.
+ */
 export const ContactsMessageSchema = z.looseObject({
   ...envelope,
   /** `contacts`. */
@@ -751,61 +868,67 @@ export const ContactsMessageSchema = z.looseObject({
 // Every message type
 // ---------------------------------------------------------------------------
 
-/** Every outbound message type Myna can send, as Meta's wire format, discriminated on `type`. */
-export const OutboundMessageSchema = z.discriminatedUnion('type', [
-  TextMessageSchema,
-  TemplateMessageSchema,
-  ImageMessageSchema,
-  VideoMessageSchema,
-  DocumentMessageSchema,
-  AudioMessageSchema,
-  StickerMessageSchema,
-  InteractiveMessageSchema,
-  ReactionMessageSchema,
-  LocationMessageSchema,
-  ContactsMessageSchema,
-]);
+/**
+ * Every outbound message type Myna can send, as Meta's wire format, discriminated
+ * on `type`, with exactly one of `to` and `recipient`. `MessagesApi.send`
+ * validates with it.
+ */
+export const OutboundMessageSchema = z
+  .discriminatedUnion('type', [
+    TextMessageSchema,
+    TemplateMessageSchema,
+    ImageMessageSchema,
+    VideoMessageSchema,
+    DocumentMessageSchema,
+    AudioMessageSchema,
+    StickerMessageSchema,
+    InteractiveMessageSchema,
+    ReactionMessageSchema,
+    LocationMessageSchema,
+    ContactsMessageSchema,
+  ])
+  .superRefine(checkTarget);
 
 /**
  * A text message in Meta's wire format.
  *
  * @useDeclaredType
  */
-export type TextMessage = z.input<typeof TextMessageSchema>;
+export type TextMessage = Addressed<z.input<typeof TextMessageSchema>>;
 /** A template message in Meta's wire format. */
-export type TemplateMessage = z.input<typeof TemplateMessageSchema>;
+export type TemplateMessage = Addressed<z.input<typeof TemplateMessageSchema>>;
 /** An image message in Meta's wire format. */
-export type ImageMessage = z.input<typeof ImageMessageSchema>;
+export type ImageMessage = Addressed<z.input<typeof ImageMessageSchema>>;
 /**
  * A video message in Meta's wire format.
  *
  * @useDeclaredType
  */
-export type VideoMessage = z.input<typeof VideoMessageSchema>;
+export type VideoMessage = Addressed<z.input<typeof VideoMessageSchema>>;
 /** A document message in Meta's wire format. */
-export type DocumentMessage = z.input<typeof DocumentMessageSchema>;
+export type DocumentMessage = Addressed<z.input<typeof DocumentMessageSchema>>;
 /** An audio message in Meta's wire format. */
-export type AudioMessage = z.input<typeof AudioMessageSchema>;
+export type AudioMessage = Addressed<z.input<typeof AudioMessageSchema>>;
 /**
  * A sticker message in Meta's wire format.
  *
  * @useDeclaredType
  */
-export type StickerMessage = z.input<typeof StickerMessageSchema>;
+export type StickerMessage = Addressed<z.input<typeof StickerMessageSchema>>;
 /** An interactive message (reply buttons, list, CTA URL or flow) in Meta's wire format. */
-export type InteractiveMessage = z.input<typeof InteractiveMessageSchema>;
+export type InteractiveMessage = Addressed<z.input<typeof InteractiveMessageSchema>>;
 /** A reaction message in Meta's wire format. */
-export type ReactionMessage = z.input<typeof ReactionMessageSchema>;
+export type ReactionMessage = Addressed<z.input<typeof ReactionMessageSchema>>;
 /**
  * A location message in Meta's wire format.
  *
  * @useDeclaredType
  */
-export type LocationMessage = z.input<typeof LocationMessageSchema>;
+export type LocationMessage = Addressed<z.input<typeof LocationMessageSchema>>;
 /** A contacts message in Meta's wire format. */
-export type ContactsMessage = z.input<typeof ContactsMessageSchema>;
+export type ContactsMessage = Addressed<z.input<typeof ContactsMessageSchema>>;
 /** Any message `MessagesApi.send` accepts, in Meta's wire format. */
-export type OutboundMessage = z.input<typeof OutboundMessageSchema>;
+export type OutboundMessage = Addressed<z.input<typeof OutboundMessageSchema>>;
 
 // ---------------------------------------------------------------------------
 // Messages reference: responses; Mark messages as read; Typing indicators
@@ -819,10 +942,19 @@ export const SendMessageResponseSchema = z.looseObject({
   contacts: z
     .array(
       z.looseObject({
-        /** The `to` of the request. */
+        /** The recipient as the request named it: the `to` phone number, or the `recipient` id. */
         input: z.string(),
-        /** The recipient's WhatsApp id. */
-        wa_id: z.string(),
+        /**
+         * The recipient's WhatsApp id, for a message sent to a phone number. Absent
+         * for one sent to a business-scoped user id.
+         */
+        wa_id: z.string().optional(),
+        /**
+         * The business-scoped user id or parent BSUID the message was sent to.
+         * Absent for a message sent to a phone number, also when the request named
+         * both, since Meta then uses the phone number.
+         */
+        user_id: z.string().optional(),
       }),
     )
     .optional(),

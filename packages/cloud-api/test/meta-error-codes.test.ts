@@ -45,6 +45,11 @@ describe('META_ERROR_CODES', () => {
     expect(byCode.get(130429)).toEqual({ code: 130429, category: 'rate_limit', retryable: true });
   });
 
+  it('lists the refusal of a business-scoped user id as a recipient error, not retryable', () => {
+    const entry = META_ERROR_CODES.find(({ code }) => code === 131062);
+    expect(entry).toEqual({ code: 131062, category: 'recipient', retryable: false });
+  });
+
   it('covers all six categories', () => {
     expect(new Set(META_ERROR_CODES.map((entry) => entry.category))).toEqual(
       new Set(['auth', 'rate_limit', 'template', 'recipient', 'transient', 'permanent']),

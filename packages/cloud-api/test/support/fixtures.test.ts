@@ -86,6 +86,28 @@ describe('writeFixture', () => {
     expect(loadFixtures(root)).toHaveLength(1);
   });
 
+  it('scrubs the recipient user id wherever it appears, including in an error message', () => {
+    const userId = 'BR.7710439921650833';
+    const withUserId = readLiveEnv({
+      MYNA_LIVE: '1',
+      MYNA_RECORD: '1',
+      MYNA_LIVE_ACCESS_TOKEN: TOKEN,
+      MYNA_LIVE_PHONE_NUMBER_ID: '123456789012345',
+      MYNA_LIVE_TO: '+447700900123',
+      MYNA_LIVE_TO_USER_ID: userId,
+    });
+    writeFixture(
+      'errors/auth-template.json',
+      fixture({ error: { message: `(#131062) ${userId} is not supported`, code: 131062 } }),
+      withUserId,
+      root,
+    );
+
+    const text = readFileSync(join(root, 'errors', 'auth-template.json'), 'utf8');
+    expect(text).not.toContain(userId);
+    expect(JSON.parse(text).body.error.message).toBe('(#131062) US.scrubbed1 is not supported');
+  });
+
   it.each([
     ['outside the fixtures directory', '../escape.json'],
     ['an absolute path', '/tmp/escape.json'],
@@ -118,6 +140,12 @@ describe('liveVariables', () => {
     expect(
       liveVariables({ MYNA_LIVE: '1', MYNA_LIVE_TO: '15550001111', MYNA_LIVE_ACCESS_TOKEN: '' }),
     ).toEqual({ MYNA_LIVE_TO: '15550001111' });
+  });
+
+  it('returns the recipient user id, which is as private as the recipient number', () => {
+    expect(
+      liveVariables({ MYNA_LIVE_TO: '15550001111', MYNA_LIVE_TO_USER_ID: 'BR.7710439921650833' }),
+    ).toEqual({ MYNA_LIVE_TO: '15550001111', MYNA_LIVE_TO_USER_ID: 'BR.7710439921650833' });
   });
 
   it('leaves out the template name and language, which are not secret', () => {

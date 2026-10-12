@@ -1,6 +1,8 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   AccountUpdateSchema,
+  type BusinessUsernameUpdate,
+  BusinessUsernameUpdateSchema,
   ConversationSchema,
   DELIVERY_STATUS_RANK,
   DELIVERY_STATUSES,
@@ -25,6 +27,7 @@ import {
   type UserPreferencesUpdate,
   UserPreferencesUpdateSchema,
   WEBHOOK_FIELDS,
+  type WebhookChange,
   WebhookChangeSchema,
   WebhookErrorSchema,
   WebhookMetadataSchema,
@@ -42,11 +45,18 @@ const CONTACT = { profile: { name: 'Test User' }, wa_id: USER, identity_key_hash
 const WAMID = 'wamid.sample1';
 /** A business-scoped user id: a country code, a period and an opaque number. */
 const USER_ID = 'US.4821093716550274';
+/** A parent business-scoped user id, sent when the business has them enabled. */
+const PARENT_USER_ID = 'US.ENT.7730215948862031';
+/** The user's business-scoped user id before a phone number change. */
+const PREVIOUS_USER_ID = 'US.1958274630019284';
+const PREVIOUS_PARENT_USER_ID = 'US.ENT.3302819475561208';
 /** A user who adopted a username and whose phone number Meta leaves out. */
 const USERNAME_CONTACT = {
   profile: { name: 'Test User', username: 'test.user' },
   user_id: USER_ID,
 };
+/** The same user, for a business with parent business-scoped user ids enabled. */
+const PARENT_CONTACT = { ...USERNAME_CONTACT, parent_user_id: PARENT_USER_ID };
 
 function payload(field: string, value: unknown, time?: number) {
   return {
@@ -241,6 +251,51 @@ const INBOUND_SAMPLES: ReadonlyArray<[string, unknown]> = [
     inbound({ type: 'text', text: { body: 'Hello' }, from_user_id: USER_ID }),
   ],
   [
+    'text from a user named by business-scoped user ids only, parent id included',
+    payload('messages', {
+      messaging_product: 'whatsapp',
+      metadata: METADATA,
+      contacts: [PARENT_CONTACT],
+      messages: [
+        {
+          from_user_id: USER_ID,
+          from_parent_user_id: PARENT_USER_ID,
+          id: WAMID,
+          timestamp: '1790000000',
+          type: 'text',
+          text: { body: 'Hello' },
+        },
+      ],
+    }),
+  ],
+  [
+    'system: the user changed number, new number shared',
+    inbound({
+      type: 'system',
+      system: {
+        body: 'User changed from 15550001111 to 15550003333',
+        wa_id: '15550003333',
+        user_id: USER_ID,
+        previous_user_id: PREVIOUS_USER_ID,
+        type: 'user_changed_number',
+      },
+    }),
+  ],
+  [
+    'system: the user changed number, only the new user id shared',
+    inbound({
+      type: 'system',
+      system: {
+        body: `User changed from ${PREVIOUS_USER_ID} to ${USER_ID}`,
+        user_id: USER_ID,
+        previous_user_id: PREVIOUS_USER_ID,
+        parent_user_id: PARENT_USER_ID,
+        previous_parent_user_id: PREVIOUS_PARENT_USER_ID,
+        type: 'user_changed_user_id',
+      },
+    }),
+  ],
+  [
     'text from a user named by the business-scoped user id only',
     payload('messages', {
       messaging_product: 'whatsapp',
@@ -278,6 +333,47 @@ const STATUS_SAMPLES: ReadonlyArray<[string, unknown]> = [
   [
     'sent to a group',
     status({ status: 'sent', recipient_type: 'group', recipient_participant_id: USER }),
+  ],
+  [
+    'delivered, with the recipient in contacts and parent ids',
+    payload('messages', {
+      messaging_product: 'whatsapp',
+      metadata: METADATA,
+      contacts: [{ ...PARENT_CONTACT, wa_id: USER }],
+      statuses: [
+        {
+          id: WAMID,
+          status: 'delivered',
+          timestamp: '1790000100',
+          recipient_id: USER,
+          recipient_user_id: USER_ID,
+          recipient_parent_user_id: PARENT_USER_ID,
+          recipient_type: 'individual',
+          pricing: PRICING,
+        },
+      ],
+    }),
+  ],
+  [
+    'delivered to a business-scoped user id, without the phone number',
+    payload('messages', {
+      messaging_product: 'whatsapp',
+      metadata: METADATA,
+      contacts: [PARENT_CONTACT],
+      statuses: [
+        {
+          id: WAMID,
+          status: 'delivered',
+          timestamp: '1790000100',
+          recipient_user_id: USER_ID,
+          recipient_parent_user_id: PARENT_USER_ID,
+        },
+      ],
+    }),
+  ],
+  [
+    'failed for a message sent to a phone number, without contacts or user id',
+    status({ status: 'failed', errors: [{ ...ERROR, code: 131049 }] }),
   ],
   [
     'delivered to a user named by the business-scoped user id only',
@@ -415,6 +511,64 @@ const FIELD_SAMPLES: ReadonlyArray<[string, unknown]> = [
     }),
   ],
   [
+    'business_username_updates (approved)',
+    payload(
+      'business_username_updates',
+      { display_phone_number: '15550000000', username: 'myna.test', status: 'approved' },
+      1790000000,
+    ),
+  ],
+  [
+    'business_username_updates (reserved)',
+    payload(
+      'business_username_updates',
+      { display_phone_number: '15550000000', username: 'myna.test', status: 'reserved' },
+      1790000000,
+    ),
+  ],
+  [
+    'business_username_updates (deleted, without the username)',
+    payload(
+      'business_username_updates',
+      { display_phone_number: '15550000000', status: 'deleted' },
+      1790000000,
+    ),
+  ],
+  [
+    'business_username_updates (deleted after a revocation)',
+    payload(
+      'business_username_updates',
+      { display_phone_number: '15550000000', status: 'deleted', context: 'revoked' },
+      1790000000,
+    ),
+  ],
+  [
+    'business_username_updates (a status Meta has not documented yet)',
+    payload(
+      'business_username_updates',
+      { display_phone_number: '15550000000', username: 'myna.test', status: 'future_status' },
+      1790000000,
+    ),
+  ],
+  [
+    'user_preferences of a user named by business-scoped user ids only, parent id included',
+    payload('user_preferences', {
+      messaging_product: 'whatsapp',
+      metadata: METADATA,
+      contacts: [PARENT_CONTACT],
+      user_preferences: [
+        {
+          user_id: USER_ID,
+          parent_user_id: PARENT_USER_ID,
+          detail: 'User requested to stop marketing messages',
+          category: 'marketing_messages',
+          value: 'stop',
+          timestamp: 1790000000,
+        },
+      ],
+    }),
+  ],
+  [
     'user_preferences of a user named by the business-scoped user id only',
     payload('user_preferences', {
       messaging_product: 'whatsapp',
@@ -462,6 +616,7 @@ describe('webhook constants', () => {
       'account_update',
       'phone_number_quality_update',
       'phone_number_name_update',
+      'business_username_updates',
       'user_preferences',
     ]);
     expect(INBOUND_MESSAGE_TYPES).toEqual([
@@ -725,6 +880,12 @@ describe('item schemas', () => {
       ['decision'],
     ],
     [
+      'BusinessUsernameUpdateSchema',
+      BusinessUsernameUpdateSchema,
+      { display_phone_number: '15550000000', status: 'deleted' },
+      ['status'],
+    ],
+    [
       'UserPreferencesUpdateSchema',
       UserPreferencesUpdateSchema,
       { user_preferences: [{ wa_id: USER, category: 'marketing_messages', value: 'resume' }] },
@@ -768,6 +929,154 @@ describe('users named by a business-scoped user id', () => {
     type Preference = UserPreferencesUpdate['user_preferences'][number];
     expectTypeOf<Preference['wa_id']>().toEqualTypeOf<string | undefined>();
     expectTypeOf<Preference['user_id']>().toEqualTypeOf<string | undefined>();
+  });
+});
+
+describe('parent business-scoped user ids', () => {
+  it('are kept on contacts, messages, statuses and preferences', () => {
+    const [, sample] =
+      INBOUND_SAMPLES.find(([name]) => name.startsWith('text from a user named by')) ?? [];
+    const parsed = WebhookPayloadSchema.parse(sample);
+    const change = parsed.entry[0]?.changes[0] as Extract<WebhookChange, { field: 'messages' }>;
+    expect(change.value.contacts?.[0]).toEqual(PARENT_CONTACT);
+    expect(change.value.messages?.[0]).toMatchObject({
+      from_user_id: USER_ID,
+      from_parent_user_id: PARENT_USER_ID,
+    });
+    expect(change.value.messages?.[0]).not.toHaveProperty('from');
+
+    const update = {
+      id: WAMID,
+      status: 'read',
+      timestamp: '1',
+      recipient_user_id: USER_ID,
+      recipient_parent_user_id: PARENT_USER_ID,
+    };
+    expect(MessageStatusSchema.parse(update)).toEqual(update);
+    const preferences = {
+      user_preferences: [
+        {
+          user_id: USER_ID,
+          parent_user_id: PARENT_USER_ID,
+          category: 'marketing_messages',
+          value: 'stop',
+        },
+      ],
+    };
+    expect(UserPreferencesUpdateSchema.parse(preferences)).toEqual(preferences);
+  });
+
+  it('are typed as optional strings', () => {
+    expectTypeOf<InboundContact['parent_user_id']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<InboundMessage['from_parent_user_id']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<MessageStatus['recipient_parent_user_id']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<MessageStatus['recipient_type']>().toEqualTypeOf<string | undefined>();
+    type Preference = UserPreferencesUpdate['user_preferences'][number];
+    expectTypeOf<Preference['parent_user_id']>().toEqualTypeOf<string | undefined>();
+  });
+});
+
+describe('statuses and their contacts', () => {
+  it('parse a change whose statuses come with the recipient in contacts', () => {
+    const [, sample] =
+      STATUS_SAMPLES.find(([name]) => name.startsWith('delivered, with the recipient')) ?? [];
+    const parsed = WebhookPayloadSchema.parse(sample);
+    const change = parsed.entry[0]?.changes[0] as Extract<WebhookChange, { field: 'messages' }>;
+    expect(change.value.contacts?.[0]).toMatchObject({ wa_id: USER, user_id: USER_ID });
+    expect(change.value.statuses?.[0]).toMatchObject({
+      recipient_type: 'individual',
+      recipient_user_id: USER_ID,
+    });
+  });
+
+  it('parse a failed status of a message sent to a phone number, which has no user id', () => {
+    const failed = { id: WAMID, status: 'failed', timestamp: '1', recipient_id: USER };
+    expect(MessageStatusSchema.parse(failed)).toEqual(failed);
+    expect(MessagesChangeValueSchema.parse({ metadata: METADATA, statuses: [failed] })).toEqual({
+      metadata: METADATA,
+      statuses: [failed],
+    });
+  });
+
+  it('keep the group recipient type as sent', () => {
+    const update = { id: WAMID, status: 'read', timestamp: '1', recipient_id: 'g1' };
+    const group = { ...update, recipient_type: 'group' };
+    expect(MessageStatusSchema.parse(group)).toEqual(group);
+  });
+});
+
+describe('system messages for a changed phone number', () => {
+  type System = NonNullable<Extract<InboundMessage, { type: 'system' }>['system']>;
+
+  it.each([
+    [
+      'user_changed_number, with the new number',
+      {
+        wa_id: '15550003333',
+        user_id: USER_ID,
+        previous_user_id: PREVIOUS_USER_ID,
+        type: 'user_changed_number',
+      },
+    ],
+    [
+      'user_changed_user_id, without a number',
+      {
+        user_id: USER_ID,
+        previous_user_id: PREVIOUS_USER_ID,
+        parent_user_id: PARENT_USER_ID,
+        previous_parent_user_id: PREVIOUS_PARENT_USER_ID,
+        type: 'user_changed_user_id',
+      },
+    ],
+  ])('parse %s, keeping every id', (_name, system) => {
+    const message = { from: USER, id: WAMID, timestamp: '1', type: 'system', system };
+    const parsed = InboundMessageSchema.parse(message) as Extract<
+      InboundMessage,
+      { type: 'system' }
+    >;
+    expect(parsed.system).toEqual(system);
+    expect(parsed).toEqual(message);
+  });
+
+  it('type every id of the change as an optional string', () => {
+    expectTypeOf<System['wa_id']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<System['user_id']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<System['parent_user_id']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<System['previous_user_id']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<System['previous_parent_user_id']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<System['type']>().toEqualTypeOf<string | undefined>();
+  });
+});
+
+describe('business_username_updates', () => {
+  type UsernameChange = Extract<WebhookChange, { field: 'business_username_updates' }>;
+
+  it('parses through its own branch, typed as BusinessUsernameUpdate', () => {
+    expectTypeOf<UsernameChange['value']>().toEqualTypeOf<BusinessUsernameUpdate>();
+    const value = { display_phone_number: '15550000000', status: 'deleted', context: 'revoked' };
+    const change = WebhookChangeSchema.parse({ field: 'business_username_updates', value });
+    expect(change).toEqual({ field: 'business_username_updates', value });
+  });
+
+  it('needs the display number and the status, unlike a field Myna does not type', () => {
+    expect(
+      issuePaths(
+        WebhookChangeSchema.safeParse({
+          field: 'business_username_updates',
+          value: { username: 'myna.test' },
+        }),
+      ),
+    ).toEqual([
+      ['value', 'display_phone_number'],
+      ['value', 'status'],
+    ]);
+  });
+
+  it('types the username and context as optional strings and the status as a string', () => {
+    expectTypeOf<BusinessUsernameUpdate['username']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<BusinessUsernameUpdate['context']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<BusinessUsernameUpdate['status']>().toEqualTypeOf<string>();
+    expectTypeOf<BusinessUsernameUpdate['display_phone_number']>().toEqualTypeOf<string>();
   });
 });
 
