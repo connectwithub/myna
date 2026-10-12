@@ -1,16 +1,20 @@
 import type { UserPreferencesUpdate } from '@mynakit/cloud-api';
-import { type Builders, envelope, numericTime, optional, sampleUserId } from './context.js';
+import { type Builders, envelope, numericTime, optional, userIds } from './context.js';
 
 /**
  * `user.preference`: a user stopped (default) or resumed marketing messages.
  * Meta sends the change's time as a number of Unix seconds and names the user
- * in `contacts` without a profile. With `waId: null` the user is named by the
- * business-scoped `user_id` alone, as Meta does when it cannot share the number.
+ * by phone number and business-scoped user id, on the item and in `contacts`,
+ * the contact with a profile only for a username. With `waId: null` the user
+ * is named by the user id alone, as Meta does when it cannot share the number.
  */
 export const userBuilders: Builders<'user.preference'> = {
   'user.preference': (context, input) => {
-    const waId = input.waId === null ? undefined : (input.waId ?? context.user);
-    const userId = input.userId ?? (input.waId === null ? sampleUserId(context.user) : undefined);
+    const { phone, userId, parentUserId } = userIds(context, {
+      phone: input.waId,
+      userId: input.userId,
+      parentUserId: input.parentUserId,
+    });
     const category = input.category ?? 'marketing_messages';
     const preference = input.preference ?? 'stop';
     const described =
@@ -21,11 +25,22 @@ export const userBuilders: Builders<'user.preference'> = {
         display_phone_number: context.displayPhoneNumber,
         phone_number_id: context.phoneNumberId,
       },
-      contacts: [{ ...optional('wa_id', waId), ...optional('user_id', userId) }],
+      contacts: [
+        {
+          ...optional(
+            'profile',
+            input.username === undefined ? undefined : { username: input.username },
+          ),
+          ...optional('wa_id', phone),
+          ...optional('user_id', userId),
+          ...optional('parent_user_id', parentUserId),
+        },
+      ],
       user_preferences: [
         {
-          ...optional('wa_id', waId),
+          ...optional('wa_id', phone),
           ...optional('user_id', userId),
+          ...optional('parent_user_id', parentUserId),
           ...optional(
             'detail',
             described ? `User requested to ${preference} marketing messages` : undefined,

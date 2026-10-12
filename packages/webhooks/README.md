@@ -14,7 +14,7 @@ Requires Node 22 or later. ESM only. The only runtime dependency is `@mynakit/cl
 ```ts
 import { createServer } from 'node:http';
 import { CloudApiClient } from '@mynakit/cloud-api';
-import { toNodeListener, WebhookRouter } from '@mynakit/webhooks';
+import { sendTargetOf, toNodeListener, WebhookRouter } from '@mynakit/webhooks';
 
 const wa = new CloudApiClient({
   accessToken: process.env.WHATSAPP_TOKEN!,
@@ -27,9 +27,10 @@ const router = new WebhookRouter({
 });
 
 router.on('message.text', async (event) => {
-  if (event.from === undefined) return; // a username without a shared number; see Usernames
+  if (event.user === undefined) return;
+  // The phone number when Meta shared it, otherwise the business-scoped user id; see Identity.
   await wa.messages.sendText({
-    to: event.from,
+    ...sendTargetOf(event.user),
     body: `You said: ${event.text}`,
     replyTo: event.messageId,
   });
@@ -70,7 +71,7 @@ A payload from Meta can hold several entries, each with several changes, each wi
 | `message.list_reply` | a user chooses a row of a list message | `rowId`, `title`, `description` |
 | `message.flow_reply` | a user completes a flow | `flowToken`, `response` (the parsed `response_json`) |
 | `message.order` | a user sends a cart from a catalog | none; the order is in `event.message.order` |
-| `message.system` | WhatsApp sends a system message, such as a number change | none; see `event.message.system` |
+| `message.system` | WhatsApp sends a system message, such as a number change | `identityChange` (the user's ids before and after a number change); the rest is in `event.message.system` |
 | `message.edit` | a user edits a message | `originalMessageId` |
 | `message.revoke` | a user deletes a message | `originalMessageId` |
 | `message.unsupported` | a user sends a type the Cloud API cannot deliver | `errors`, `unsupportedType` |
@@ -89,8 +90,9 @@ A payload from Meta can hold several entries, each with several changes, each wi
 | `account.update` | something happened to the business account | `event` |
 | `phone_number.quality` | a phone number's messaging limit or throughput changed | `event` |
 | `phone_number.name` | Meta decided on a display name request | `decision`, `requestedName` |
+| `phone_number.username` | a business number's username was approved, reserved or deleted | `username` (`undefined` when deleted), `status`, `context` |
 | `change.unknown` | any field Myna does not type, or a `messages` change with nothing in it | `value` |
-| `user.preference` | a user stopped or resumed marketing messages | `waId`, `userId`, `category`, `preference` |
+| `user.preference` | a user stopped or resumed marketing messages | `waId`, `userId`, `user`, `category`, `preference` |
 
 `WEBHOOK_EVENT_NAMES` lists every name in this order.
 
@@ -101,7 +103,7 @@ Every event carries:
 - `phoneNumberId` and `displayPhoneNumber`, from the change's `metadata`, when the change has one. Template, account and phone number updates carry no metadata, so these are `undefined` there.
 - `occurredAt`, a `Date`: the item's own timestamp for messages, statuses and preference changes, otherwise `entry.time`. It is `undefined` when Meta sent none.
 
-A message event adds `messageId`, `from` (digits, no plus sign), `fromUserId` (the business-scoped user id), `contact` (the `value.contacts` entry whose `wa_id` equals `from` or whose `user_id` equals `fromUserId`, else the only entry, else `undefined`), `replyTo` (`context.id`), `referral` (the Click to WhatsApp ad the message came from, on any message type) and `message`, the wire object with unknown fields kept. A status event adds `messageId`, `recipientId`, `recipientUserId`, `status`, `callbackData` (what the message was sent with), `pricing`, `conversation`, `errors` and `update`. Meta sends `pricing` on `sent` and on one of `delivered` and `read`, and from Graph API v24.0 leaves `conversation` out except inside a free entry point window. Errors on `status.failed`, `message.unsupported` and `platform.error` are classified with `classifyMetaError`, so each has Meta's `code`, `title`, `message` and `details` next to a `category` and `retryable`. Every other event adds `update`, the wire value. Template ids are strings, although Meta sends a number.
+A message event adds `messageId`, `from` (digits, no plus sign), `fromUserId` (the business-scoped user id), `contact` (the `value.contacts` entry whose `wa_id` equals `from` or whose `user_id` equals `fromUserId`, else the only entry unless its `user_id` names someone else, else `undefined`), `user` (the sender, business-scoped user id first), `replyTo` (`context.id`), `referral` (the Click to WhatsApp ad the message came from, on any message type) and `message`, the wire object with unknown fields kept. A status event adds `messageId`, `recipientId`, `recipientUserId`, `contact`, `user` (the recipient; `undefined` for a group), `status`, `callbackData` (what the message was sent with), `pricing`, `conversation`, `errors` and `update`. Meta sends `pricing` on `sent` and on one of `delivered` and `read`, and from Graph API v24.0 leaves `conversation` out except inside a free entry point window. Errors on `status.failed`, `message.unsupported` and `platform.error` are classified with `classifyMetaError`, so each has Meta's `code`, `title`, `message` and `details` next to a `category` and `retryable`. Every other event adds `update`, the wire value. Template ids are strings, although Meta sends a number.
 
 `on()` takes an exact name, a group (the part of a name before the dot: `message`, `status`, `platform`, `template`, `account`, `phone_number`, `change` or `user`) or `'*'` for everything. An event reaches every handler that matches it, in the order they were registered. `on()` returns a function that removes the handler.
 
@@ -149,25 +151,46 @@ router.on('message.image', async (event) => {
 });
 ```
 
-### Usernames
+### Identity
 
-WhatsApp users can adopt a username and keep their phone number to themselves. Meta's webhooks name every user by a business-scoped user id as well, unique to the pair of that user and your business portfolio, and leave the phone number out when the user has a username and Meta cannot share the number (no recent conversation with your number, say). Then a message has `from` undefined and `fromUserId` set, and its contact has a `user_id` and no `wa_id`; a status has `recipientId` undefined and `recipientUserId` set; a preference change has `waId` undefined and `userId` set. Keep the user id next to the number in your contact records and look users up by whichever is present. Deduplication does not depend on the number: message and status keys use Meta's message ids, and a preference change without a `wa_id` is keyed by the user id. `@mynakit/cloud-api` sends to phone numbers only for now, so a user known only by a user id cannot be answered through it yet.
+Since April 2026 Meta names every WhatsApp user in a webhook by a business-scoped user id (`user_id`, such as `US.4821093716550274`), unique to the pair of that user and your business portfolio, and it may leave the phone number out. A user who has adopted a username keeps their number to themselves, unless your business number has messaged or called that number, or received a message or call from it, in the last 30 days (counted per business number), or the number is in your business's contact book. A number that was in a webhook last week can be missing from one today.
 
-<!-- example: usernames -->
+So a user is no longer a phone number. Every message, status and preference event carries `user`, a `UserIdentity`: `userId`, `parentUserId` (when your business has parent ids enabled), `phone`, `username` and `profileName`, each `undefined` when Meta left it out, and `key`, which is the business-scoped user id when Meta sent one and the phone number otherwise. Store your users under `user.key`, and keep both ids in the record. Each id comes from the item and, when the item leaves it out, from its `contacts` entry; `user` is `undefined` only when Meta named the user by neither. The fields the ids came from (`from`, `fromUserId`, `recipientId`, `recipientUserId`, `waId`) stay on the event. Status events for a group have no `user`: the recipient is the group, not a person.
+
+The two ids meet in one place. A send to a phone number returns only the phone number, and the first `sent` status of that message carries both: link them there. Statuses carry `recipientUserId` whichever way the message was sent (a `failed` status of a send to a phone number is the exception), and `recipientId` only when Meta can share the number.
+
+`sendTargetOf(event.user)` answers anyone. It returns `{ to: phone }` when the phone number is known and `{ recipient: userId }` when it is not, ready to spread into any `wa.messages.send*` call. The phone number goes first on purpose: sending to it keeps the number inside Meta's 30-day window, so later webhooks keep carrying it.
+
+A user who changes their phone number gets a new business-scoped user id. Meta reports it as a `message.system` event, and `event.identityChange` holds the `type` (`user_changed_number`, or `user_changed_user_id` when Meta can report only the new id) and the user's `previous` and `current` ids. Move whatever you keyed on `previous` to `current`, and do not re-key from `event.user`: on that message it may still name the user as they were before. For `user_changed_user_id` the new number is usually not shared, so `current.phone` is `undefined`.
+
+<!-- example: identity -->
 ```ts
-import { WebhookSimulator } from '@mynakit/webhooks/simulator';
+import { sendTargetOf, type UserIdentity } from '@mynakit/webhooks';
 
-router.on('message.text', (event) => {
-  // The phone number when Meta shares it, otherwise the business-scoped user id.
-  const user = event.from ?? event.fromUserId;
-  console.log(user, 'says', event.text);
+// Customers by `user.key`: the business-scoped user id when Meta sent one, else the phone number.
+const customers = new Map<string, UserIdentity>();
+
+router.on('message.text', async (event) => {
+  if (event.user === undefined) return;
+  customers.set(event.user.key, event.user);
+  console.log('customer', event.user.key, event.user.phone ?? 'no phone number');
+  await wa.messages.sendText({ ...sendTargetOf(event.user), body: 'Hello' });
 });
 
-// The simulator builds the username form with `from: null`.
-const sim = new WebhookSimulator({ appSecret: process.env.MYNA_APP_SECRET! });
-const hidden = sim.build('message.text', { from: null, fromUserId: 'US.4821093716550274', body: 'Hi' });
-await sim.deliver(router, hidden);
+router.on('message.system', (event) => {
+  const change = event.identityChange;
+  if (change === undefined) return;
+  const before = change.previous.userId ?? change.previous.phone;
+  const after = change.current.userId ?? change.current.phone;
+  const customer = before === undefined ? undefined : customers.get(before);
+  if (before === undefined || after === undefined || customer === undefined) return;
+  customers.delete(before);
+  customers.set(after, { ...customer, ...change.current, key: after });
+  console.log('moved', before, 'to', after);
+});
 ```
+
+Deduplication does not depend on the number: message and status keys use Meta's message ids, and a preference change is keyed by the user id, or by the number when Meta sent no user id.
 
 ## Deduplication
 
@@ -183,7 +206,8 @@ Meta delivers at least once. If a request is not answered with a 200 it retries,
 | `account.update` | `account.update:{wabaId}:{event}:{time}` |
 | `phone_number.quality` | `phone_number.quality:{wabaId}:{displayPhoneNumber}:{event}:{time}` |
 | `phone_number.name` | `phone_number.name:{wabaId}:{displayPhoneNumber}:{decision}:{time}` |
-| `user.preference` | `user.preference:{waId}:{category}:{preference}:{timestamp}`, with `{userId}` when there is no `waId` |
+| `phone_number.username` | `phone_number.username:{wabaId}:{displayPhoneNumber}:{status}:{username}:{time}` |
+| `user.preference` | `user.preference:{userId}:{category}:{preference}:{timestamp}`, where `{userId}` is the item's or its contact's, and `{waId}` takes its place when there is neither |
 | `platform.error`, `change.unknown` | none: dispatched on every delivery |
 
 `{time}` is `entry.time` (empty when Meta sent none). It keeps a genuine repeat, a template approved, paused and approved again, from being dropped as a duplicate; if Meta re-stamps a redelivery, the duplicate reaches your handler, which is the safe direction. Two events with the same key in one payload dispatch once.
@@ -507,7 +531,7 @@ await wa.messages.sendText({
 - **A missing, malformed or wrong signature gets 401,** and nothing is decoded, parsed, claimed or dispatched. `onError` is told with a `WebhookSignatureError` whose `reason` is `missing`, `malformed` or `mismatch`, and `phase: 'signature'`.
 - **Body cap.** `maxBodyBytes` (4 MiB by default; Meta documents payloads of up to 3 MB) is checked before the HMAC, so an oversized body is refused before any hashing. Adapters stop reading at the cap and do not buffer the excess.
 - **Secret rotation.** `appSecret` takes one secret, or two while you roll one over. A payload signed with either passes, and a third secret gets 401. The constructor throws for none, for three or more, and for an empty one, as it does for an empty `verifyToken`.
-- **Never log bodies.** Nothing in this package logs, stores or attaches to an error a body, the signature header, an app secret or the verify token. The default `onError` writes one line with the phase, the event name and the error message: no event content, and not the key either, since a `user.preference` key holds the user's phone number. Keep your own handlers and `onError` to the same standard: a webhook body is a customer's message.
+- **Never log bodies.** Nothing in this package logs, stores or attaches to an error a body, the signature header, an app secret or the verify token. The default `onError` writes one line with the phase, the event name and the error message: no event content, and not the key either, since a `user.preference` key holds the user's business-scoped user id, or their phone number when Meta sent no user id. Keep your own handlers and `onError` to the same standard: a webhook body is a customer's message.
 
 <!-- example: rotation -->
 ```ts
@@ -582,7 +606,17 @@ console.log(remote.status); // 200
 server.close();
 ```
 
-`build(name, input?)` exists for every name in `WEBHOOK_EVENT_NAMES`. Every input is optional and overrides a realistic default, and every field an event adds in the table above can be set through it. Message inputs also share `id`, `from`, `fromUserId`, `profileName`, `timestamp`, `replyTo`, `referral` and `forwarded`; status inputs share `messageId`, `recipientId`, `recipientUserId`, `callbackData`, `pricing` and `conversation`. `from: null` builds the username form of a message (see Usernames): no phone number, and the sender named by `fromUserId`, or by a sample business-scoped user id derived from the simulator's `user`. `recipientId: null` and `recipientUserId` do the same for a status, and `waId: null` and `userId` for a preference change. `referral: true` adds a sample Click to WhatsApp ad referral to any message. `batch([a, b, c])` joins payloads into one body whose events dispatch in that order, as Meta's batches do. `request(payload)` returns the signed `WebhookRequest` for `router.handle()`, or for building a request of your framework's own, and `sign(body)` is the signature header's value.
+`build(name, input?)` exists for every name in `WEBHOOK_EVENT_NAMES`. Every input is optional and overrides a realistic default, and every field an event adds in the table above can be set through it. Message inputs also share `id`, `from`, `fromUserId`, `parentUserId`, `profileName`, `timestamp`, `replyTo`, `referral` and `forwarded`; status inputs share `messageId`, `recipientId`, `recipientUserId`, `parentUserId`, `callbackData`, `pricing` and `conversation`. `referral: true` adds a sample Click to WhatsApp ad referral to any message. `request(payload)` returns the signed `WebhookRequest` for `router.handle()`, or for building a request of your framework's own, and `sign(body)` is the signature header's value.
+
+`batch([a, b, c])` joins payloads into one body whose events dispatch in that order, as Meta's batches do. It merges two changes into one only when they list the same contacts, so statuses to different recipients stay separate changes of the body.
+
+Payloads name users the way Meta's do now, by business-scoped user id (see Identity). A user named by a phone number also gets a sample business-scoped user id derived from that number (`US.` and 20 digits, so each number has its own): `from_user_id` on a message, `recipient_user_id` on a status, `user_id` on a preference change, and `user_id` on the contact that lists the user. A `sent`, `delivered` or `read` status lists the recipient in `contacts` with the simulator's `profileName`; the other statuses list none, and nor does a `message.system`. Three inputs change the shape:
+
+- A `null` phone number builds a user Meta names by user id alone: `from: null` for a message, `recipientId: null` for a status, `waId: null` for a preference change. The id is derived from the simulator's `user`, or is the one you pass as `fromUserId`, `recipientUserId` or `userId`. Both being `null` throws, since Meta always names a user by one of them.
+- A `null` user id builds the phone-number-only shape Meta sent before business-scoped user ids: `fromUserId: null`, `recipientUserId: null` or `userId: null`.
+- `parentUserId` adds a parent business-scoped user id (`from_parent_user_id`, `recipient_parent_user_id`, `parent_user_id`, and `parent_user_id` on the contact), as for a business with parent ids enabled. `username` adds `profile.username` to the contact of a message, of a `delivered` or `read` status (Meta leaves usernames out of `sent`) and of a preference change.
+
+`message.system` takes `systemType`: `user_changed_number` (the default) moves the sender to a new phone number, sent as `wa_id`, and `user_changed_user_id` reports only the new business-scoped user id, as Meta does when it cannot share the new number. Both give the sender a new sample `user_id` with the old one as `previous_user_id` (and, when you give `parentUserId`, a new `parent_user_id` with the old one as `previous_parent_user_id`). Pass `system` to send the object as you write it instead. `phone_number.username` takes `username`, `status` (`approved` by default, `reserved` or `deleted`) and `context`; `username` is left out when the status is `deleted`, as Meta does.
 
 `deliver(target, payload, options?)` takes a router, or a URL as a string or a `URL`. Its options are `signature` (a value to send instead of the computed one, or `null` to send none), `appSecret` (to sign with another secret) and `headers`. Over HTTP the simulator POSTs `application/json` with `X-Hub-Signature-256`, and adds `x-myna-simulator: 1`, a marker your own infrastructure can use to tell test traffic from Meta's. The router ignores it and never skips verification because of it. The simulator delivers only to loopback hosts (`localhost`, `127.0.0.0/8`, `::1`) unless `allowRemote` is set, so it cannot be pointed at a production endpoint by accident, and it never forwards anything it receives.
 
@@ -602,7 +636,7 @@ server.close();
 
 ### The status loop
 
-`loop(graph, target, options?)` watches the sends a fake Graph API accepts and turns each one into status webhooks for the target. `flush()` delivers the statuses of every send accepted since the last flush, each after the previous one for that message. By default a message gets `sent`, `delivered` and `read`. Each status echoes the send's `to` as `recipient_id` and its `callbackData` as `biz_opaque_callback_data`. `sent` and `delivered` carry `pricing`: a template send gets `{ billable: true, pricing_model: 'PMP', type: 'regular', category }`, with the category taken from the matching template the fake holds (`utility` when none matches), and any other send a free customer-service price. There is no `conversation`, as from Graph API v24.0. The loop reads `graph.accepted` and `graph.templates` only, never the token, and it starts afresh after `graph.reset()`.
+`loop(graph, target, options?)` watches the sends a fake Graph API accepts and turns each one into status webhooks for the target. `flush()` delivers the statuses of every send accepted since the last flush, each after the previous one for that message. By default a message gets `sent`, `delivered` and `read`. Each status echoes the send's `to` as `recipient_id`, with the recipient's sample business-scoped user id as `recipient_user_id` (a `failed` status of a send to a phone number has none, as Meta sends), and its `callbackData` as `biz_opaque_callback_data`. A send to a `recipient` gets statuses with `recipient_user_id` and no `recipient_id`, as Meta sends when it cannot share the number. `sent` and `delivered` carry `pricing`: a template send gets `{ billable: true, pricing_model: 'PMP', type: 'regular', category }`, with the category taken from the matching template the fake holds (`utility` when none matches), and any other send a free customer-service price. There is no `conversation`, as from Graph API v24.0. The loop reads `graph.accepted` and `graph.templates` only, never the token, and it starts afresh after `graph.reset()`.
 
 <!-- example: simulator-loop -->
 ```ts

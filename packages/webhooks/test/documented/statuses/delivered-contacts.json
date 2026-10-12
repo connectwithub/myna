@@ -1,0 +1,54 @@
+{
+  "meta": {
+    "source": "Business-scoped user IDs (Meta for Developers), updated 2026-09-15",
+    "writtenOn": "2026-10-11",
+    "events": ["status.delivered"]
+  },
+  "body": {
+    "object": "whatsapp_business_account",
+    "entry": [
+      {
+        "id": "200000000000001",
+        "changes": [
+          {
+            "value": {
+              "messaging_product": "whatsapp",
+              "metadata": {
+                "display_phone_number": "15550000000",
+                "phone_number_id": "100000000000001"
+              },
+              "contacts": [
+                {
+                  "profile": {
+                    "name": "Test User",
+                    "username": "Test User 2"
+                  },
+                  "wa_id": "15550001111",
+                  "user_id": "scrubbed-1",
+                  "parent_user_id": "scrubbed-2"
+                }
+              ],
+              "statuses": [
+                {
+                  "id": "wamid.scrubbed1",
+                  "status": "delivered",
+                  "timestamp": "1790000001",
+                  "recipient_id": "15550001111",
+                  "recipient_user_id": "scrubbed-1",
+                  "recipient_parent_user_id": "scrubbed-2",
+                  "pricing": {
+                    "billable": true,
+                    "pricing_model": "PMP",
+                    "type": "regular",
+                    "category": "marketing"
+                  }
+                }
+              ]
+            },
+            "field": "messages"
+          }
+        ]
+      }
+    ]
+  }
+}

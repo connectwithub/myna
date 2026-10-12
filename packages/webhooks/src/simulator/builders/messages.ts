@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import type { InboundContact, InboundMessage, Referral, WebhookPayload } from '@mynakit/cloud-api';
+import {
+  type InboundContact,
+  type InboundMessage,
+  MynaError,
+  type Referral,
+  type WebhookPayload,
+} from '@mynakit/cloud-api';
 import type { BuildInput } from '../types.js';
 import {
   type BuildContext,
@@ -9,7 +15,10 @@ import {
   messagesValue,
   opaque,
   optional,
+  sampleParentUserId,
   sampleUserId,
+  type UserIds,
+  userIds,
 } from './context.js';
 import { webhookError } from './errors.js';
 
@@ -19,7 +28,16 @@ type MessageName = Extract<keyof BuildInput, `message.${string}`>;
 /** Fields every message builder accepts. */
 type MessageFields = Pick<
   BuildInput['message.text'],
-  'id' | 'from' | 'fromUserId' | 'profileName' | 'timestamp' | 'replyTo' | 'referral' | 'forwarded'
+  | 'id'
+  | 'from'
+  | 'fromUserId'
+  | 'parentUserId'
+  | 'username'
+  | 'profileName'
+  | 'timestamp'
+  | 'replyTo'
+  | 'referral'
+  | 'forwarded'
 >;
 
 /** Fields every media message builder accepts. */
@@ -33,17 +51,26 @@ interface Shape {
   readonly contact?: boolean;
 }
 
-/** The number a simulated `user_changed_number` system message moves the user to. */
+/** The number a simulated identity change system message moves the user to. */
 const NEW_NUMBER = '15550003333';
 
 /** Where downloads of inbound media point. Media URLs need the access token and expire in minutes. */
 const MEDIA_URL = 'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=';
 
+/** The ids a message names its sender by. */
+function sender(context: BuildContext, input: MessageFields): UserIds {
+  return userIds(context, {
+    phone: input.from,
+    userId: input.fromUserId,
+    parentUserId: input.parentUserId,
+  });
+}
+
 /**
  * One inbound message of `type` with its `body` fields, in a `messages` change
- * that lists the sender in `contacts`. With `from: null` the sender is named by
- * the business-scoped user id alone, as Meta does for a user with a username
- * whose phone number it cannot share.
+ * that lists the sender in `contacts`. The sender is named by phone number and
+ * business-scoped user id, as Meta does; with `from: null` by the user id
+ * alone, as for a user with a username whose phone number Meta cannot share.
  */
 function inbound(
   context: BuildContext,
@@ -52,8 +79,7 @@ function inbound(
   body: Readonly<Record<string, unknown>>,
   shape: Shape = {},
 ): WebhookPayload {
-  const from = input.from === null ? undefined : (input.from ?? context.user);
-  const userId = input.fromUserId ?? (input.from === null ? sampleUserId(context.user) : undefined);
+  const { phone, userId, parentUserId } = sender(context, input);
   const id = input.id ?? context.nextMessageId();
   const replyTo = input.replyTo ?? (shape.reply === true ? context.nextMessageId() : undefined);
   const messageContext =
@@ -66,8 +92,9 @@ function inbound(
       : undefined;
   const message = {
     ...optional('context', messageContext),
-    ...optional('from', from),
+    ...optional('from', phone),
     ...optional('from_user_id', userId),
+    ...optional('from_parent_user_id', parentUserId),
     id,
     timestamp: itemTimestamp(input.timestamp, context),
     type,
@@ -79,9 +106,13 @@ function inbound(
       ? undefined
       : [
           {
-            profile: { name: input.profileName ?? context.profileName },
-            ...optional('wa_id', from),
+            profile: {
+              name: input.profileName ?? context.profileName,
+              ...optional('username', input.username),
+            },
+            ...optional('wa_id', phone),
             ...optional('user_id', userId),
+            ...optional('parent_user_id', parentUserId),
           },
         ];
   return envelope(
@@ -89,6 +120,58 @@ function inbound(
     'messages',
     messagesValue(context, { ...optional('contacts', contacts), messages: [message] }),
   );
+}
+
+/**
+ * The `system` object of a simulated identity change. The sender moves to a
+ * new phone number, which gives them a new business-scoped user id (and a new
+ * parent one) derived from it; the ids they had go in the `previous_` fields.
+ */
+function identityChange(
+  context: BuildContext,
+  input: BuildInput['message.system'],
+): Record<string, unknown> {
+  const type = input.systemType ?? 'user_changed_number';
+  const before = sender(context, input);
+  const oldNumber = input.from ?? context.user;
+  const newNumber = oldNumber === NEW_NUMBER ? '15550004444' : NEW_NUMBER;
+  const userId =
+    before.userId === undefined ? undefined : changed(before.userId, sampleUserId, newNumber);
+  const parentUserId =
+    before.parentUserId === undefined
+      ? undefined
+      : changed(before.parentUserId, sampleParentUserId, userId ?? newNumber);
+  if (type === 'user_changed_number') {
+    return {
+      body: `User ${input.profileName ?? context.profileName} changed from ${oldNumber} to ${newNumber}`,
+      wa_id: newNumber,
+      ...optional('user_id', userId),
+      ...optional('previous_user_id', before.userId),
+      ...optional('parent_user_id', parentUserId),
+      ...optional('previous_parent_user_id', before.parentUserId),
+      type,
+    };
+  }
+  if (before.userId === undefined || userId === undefined) {
+    throw new MynaError('A user_changed_user_id system message needs a fromUserId, not null', {
+      retryable: false,
+    });
+  }
+  return {
+    body: `User changed from ${before.userId} to ${userId}`,
+    user_id: userId,
+    previous_user_id: before.userId,
+    ...optional('parent_user_id', parentUserId),
+    ...optional('previous_parent_user_id', before.parentUserId),
+    type,
+  };
+}
+
+/** `derive(seed)`, or a variant of it when that equals `previous`, so an id always changes. */
+function changed(previous: string, derive: (seed: string) => string, seed: string): string {
+  let next = derive(seed);
+  for (let attempt = 1; next === previous; attempt += 1) next = derive(`${seed}#${attempt}`);
+  return next;
 }
 
 /** A Click to WhatsApp ad referral: a sample one for `true`, with any given fields over it. */
@@ -263,23 +346,14 @@ export const messageBuilders: Builders<MessageName> = {
       },
     }),
 
-  'message.system': (context, input) => {
-    const from = input.from ?? context.user;
-    const changedTo = from === NEW_NUMBER ? '15550004444' : NEW_NUMBER;
-    return inbound(
+  'message.system': (context, input) =>
+    inbound(
       context,
       input,
       'system',
-      {
-        system: input.system ?? {
-          body: `User ${input.profileName ?? context.profileName} changed from ${from} to ${changedTo}`,
-          wa_id: changedTo,
-          type: 'user_changed_number',
-        },
-      },
+      { system: input.system ?? identityChange(context, input) },
       { contact: false },
-    );
-  },
+    ),
 
   'message.edit': (context, input) =>
     inbound(context, input, 'edit', {

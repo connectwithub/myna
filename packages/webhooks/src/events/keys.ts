@@ -77,17 +77,33 @@ export function phoneNumberNameKey(
 }
 
 /**
- * `user.preference:{wa_id}:{category}:{value}:{timestamp}`, with the item's own
- * timestamp. When Meta leaves the `wa_id` out (a user with a username whose phone
- * number it cannot share), the business-scoped `user_id` takes its place; the two
- * cannot collide, since a user id starts with a country code and a period.
+ * `phone_number.username:{wabaId}:{display_phone_number}:{status}:{username}:{time}`.
+ * A `deleted` username has no `username`, so its place in the key is empty.
+ */
+export function phoneNumberUsernameKey(
+  wabaId: string,
+  displayPhoneNumber: string | undefined,
+  status: string,
+  username: string | undefined,
+  time: number | undefined,
+): string {
+  return `phone_number.username:${wabaId}:${part(displayPhoneNumber)}:${status}:${part(username)}:${part(time)}`;
+}
+
+/**
+ * `user.preference:{user}:{category}:{value}:{timestamp}`, with the item's own
+ * timestamp. `user` is the user's key (the business-scoped user id the item or
+ * its contact names, else their phone number), so a redelivery that gains or
+ * loses the phone number keeps its key; with no `userKey`, the `wa_id` takes its
+ * place. A user id and a phone number cannot collide, since a user id starts with
+ * a country code and a period.
  */
 export function userPreferenceKey(
   waId: string | undefined,
   category: string,
   value: string,
   timestamp: string | number | undefined,
-  userId?: string | undefined,
+  userKey?: string | undefined,
 ): string {
-  return `user.preference:${part(waId ?? userId)}:${category}:${value}:${part(timestamp)}`;
+  return `user.preference:${part(userKey ?? waId)}:${category}:${value}:${part(timestamp)}`;
 }

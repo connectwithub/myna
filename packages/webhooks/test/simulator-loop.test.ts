@@ -11,6 +11,7 @@ import type { StatusEvent, WebhookEvent } from '../src/events/types.js';
 import type { WebhookRouter } from '../src/router/router.js';
 import type { WebhookRequest, WebhookResponse } from '../src/router/types.js';
 import { verifySignature } from '../src/signature.js';
+import { sampleUserId } from '../src/simulator/builders/context.js';
 import { WebhookSimulator } from '../src/simulator/simulator.js';
 import type { StatusLoop } from '../src/simulator/types.js';
 
@@ -167,6 +168,67 @@ describe('WebhookSimulator.loop', () => {
     }
   });
 
+  it('names a phone recipient by number and sample user id, and lists them on sent, delivered and read', async () => {
+    const message = await wa.messages.sendText({ to: '+15550002222', body: 'Hi' });
+    const target = standInRouter();
+    loop = sim.loop(graph, target.router, {
+      plan: ['sent', 'delivered', 'read', { status: 'failed', code: 131026 }],
+    });
+    await loop.flush();
+
+    const userId = sampleUserId('15550002222');
+    const [sent, delivered, read, failed] = target.statuses;
+    for (const status of [sent, delivered, read]) {
+      expect(status?.update).toMatchObject({
+        recipient_id: '15550002222',
+        recipient_user_id: userId,
+      });
+      expect(status?.contact).toEqual({
+        profile: { name: 'Test User' },
+        wa_id: '15550002222',
+        user_id: userId,
+      });
+      expect(status?.user).toMatchObject({ key: userId, phone: '15550002222', userId });
+    }
+    expect(failed?.update).toMatchObject({ id: message.id, recipient_id: '15550002222' });
+    expect(failed?.update).not.toHaveProperty('recipient_user_id');
+    expect(failed?.contact).toBeUndefined();
+    expect(failed?.user).toMatchObject({ key: '15550002222', userId: undefined });
+  });
+
+  it('names a recipient sent to by business-scoped user id by that id alone', async () => {
+    const bsuid = 'US.40000000000000000001';
+    const message = await wa.messages.sendText({ recipient: bsuid, body: 'Hi' });
+    const target = standInRouter();
+    loop = sim.loop(graph, target.router, {
+      plan: ['sent', 'delivered', 'read', { status: 'failed', code: 131026 }],
+    });
+    await loop.flush();
+
+    expect(target.statuses.map((s) => s.name)).toEqual([
+      'status.sent',
+      'status.delivered',
+      'status.read',
+      'status.failed',
+    ]);
+    for (const status of target.statuses) {
+      expect(status.update).toMatchObject({ id: message.id, recipient_user_id: bsuid });
+      expect(status.update).not.toHaveProperty('recipient_id');
+      expect(status.user).toEqual({
+        key: bsuid,
+        userId: bsuid,
+        parentUserId: undefined,
+        phone: undefined,
+        username: undefined,
+        profileName: status.name === 'status.failed' ? undefined : 'Test User',
+      });
+    }
+    for (const status of target.statuses.slice(0, 3)) {
+      expect(status.contact).toEqual({ profile: { name: 'Test User' }, user_id: bsuid });
+    }
+    expect(target.statuses[3]?.contact).toBeUndefined();
+  });
+
   it('names the fake phone number and business account', async () => {
     await wa.messages.sendText({ to: '+15550001111', body: 'hi' });
     const target = standInRouter();
@@ -314,11 +376,42 @@ describe('WebhookSimulator.loop', () => {
     const results = await loop.flush();
     expect(results).toHaveLength(1);
     expect(target.deliveries()).toBe(1);
+    // Each status lists its recipient in contacts, and batch() joins only
+    // changes that list the same contacts: three recipients stay apart.
+    expect(results[0]?.payload.entry).toHaveLength(1);
     const changes = results[0]?.payload.entry[0]?.changes ?? [];
-    expect(changes).toHaveLength(1);
+    expect(changes).toHaveLength(9);
+    for (const change of changes) {
+      const value = change.value as { contacts: unknown[]; statuses: unknown[] };
+      expect(value.statuses).toHaveLength(1);
+      expect(value.contacts).toHaveLength(1);
+    }
     expect(target.statuses).toHaveLength(9);
     for (const message of sent) expect(target.folded.get(message.id)).toBe('read');
     expect(await loop.flush()).toEqual([]);
+  });
+
+  it('batches the statuses of sends to one recipient into one change', async () => {
+    const sent = [
+      await wa.messages.sendText({ to: '+15550001111', body: 'One' }),
+      await wa.messages.sendText({ to: '+15550001111', body: 'Two' }),
+    ];
+    const target = standInRouter();
+    loop = sim.loop(graph, target.router, { batch: true });
+    const results = await loop.flush();
+    expect(results).toHaveLength(1);
+    const changes = results[0]?.payload.entry[0]?.changes ?? [];
+    expect(changes).toHaveLength(1);
+    const value = changes[0]?.value as { contacts: unknown[]; statuses: unknown[] };
+    expect(value.contacts).toEqual([
+      {
+        profile: { name: 'Test User' },
+        wa_id: '15550001111',
+        user_id: sampleUserId('15550001111'),
+      },
+    ]);
+    expect(value.statuses).toHaveLength(6);
+    for (const message of sent) expect(target.folded.get(message.id)).toBe('read');
   });
 
   it('keeps a status whose delivery failed for the next flush', async () => {

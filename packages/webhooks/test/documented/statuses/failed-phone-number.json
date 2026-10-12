@@ -1,0 +1,46 @@
+{
+  "meta": {
+    "source": "Business-scoped user IDs (Meta for Developers), updated 2026-09-15",
+    "writtenOn": "2026-10-11",
+    "events": ["status.failed"]
+  },
+  "body": {
+    "object": "whatsapp_business_account",
+    "entry": [
+      {
+        "id": "200000000000001",
+        "changes": [
+          {
+            "value": {
+              "messaging_product": "whatsapp",
+              "metadata": {
+                "display_phone_number": "15550000000",
+                "phone_number_id": "100000000000001"
+              },
+              "statuses": [
+                {
+                  "id": "wamid.scrubbed1",
+                  "status": "failed",
+                  "timestamp": "1790000001",
+                  "recipient_id": "15550001111",
+                  "errors": [
+                    {
+                      "code": 131049,
+                      "title": "This message was not delivered to maintain healthy ecosystem engagement.",
+                      "message": "This message was not delivered to maintain healthy ecosystem engagement.",
+                      "error_data": {
+                        "details": "In order to maintain a healthy ecosystem engagement, the message failed to be delivered."
+                      },
+                      "href": "/documentation/business-messaging/whatsapp/support/error-codes"
+                    }
+                  ]
+                }
+              ]
+            },
+            "field": "messages"
+          }
+        ]
+      }
+    ]
+  }
+}

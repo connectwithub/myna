@@ -40,6 +40,7 @@ export const WEBHOOK_EVENT_NAMES = [
   'account.update',
   'phone_number.quality',
   'phone_number.name',
+  'phone_number.username',
   'change.unknown',
   'user.preference',
 ] as const;

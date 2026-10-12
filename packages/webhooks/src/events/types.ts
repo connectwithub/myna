@@ -1,5 +1,6 @@
 import type {
   AccountUpdate,
+  BusinessUsernameUpdate,
   Conversation,
   DeliveryStatus,
   ErrorCategory,
@@ -17,6 +18,7 @@ import type {
   ValidationIssue,
   WebhookError,
 } from '@mynakit/cloud-api';
+import type { IdentityChange, UserIdentity } from './identity.js';
 import type { WEBHOOK_EVENT_NAMES } from './names.js';
 
 /** The name of an event, one of {@link WEBHOOK_EVENT_NAMES}: `message.text`, `status.read`, … */
@@ -152,10 +154,23 @@ export type MessageEvent<K extends MessageEventKind = MessageEventKind> = K exte
       readonly fromUserId: string | undefined;
       /**
        * The sender's entry in `value.contacts`: the one whose `wa_id` equals
-       * `from` or whose `user_id` equals `fromUserId`, else the only one, else
-       * `undefined`.
+       * `from` or whose `user_id` equals `fromUserId`, else the only one (unless
+       * its `user_id` names someone else), else `undefined`.
        */
       readonly contact: InboundContact | undefined;
+      /**
+       * The sender, business-scoped user id first; store them under `user.key`
+       * and answer with `sendTargetOf(user)`. Each id comes from the message
+       * (`from_user_id`, `from_parent_user_id`, `from`) or, when the message
+       * leaves it out, from `contact`; `username` and `profileName` come from
+       * `contact`. `undefined` when neither a user id nor a phone number is
+       * known.
+       *
+       * On a `message.system` reporting a number change, these are the sender
+       * fields of the message, which may name the user as they were before the
+       * change: re-key the user from `identityChange`, never from `user`.
+       */
+      readonly user: UserIdentity | undefined;
       /** Id of the message this one replies to (`context.id`). */
       readonly replyTo: string | undefined;
       /** The Click to WhatsApp ad the message came from. */
@@ -284,8 +299,16 @@ export type MessageEvent<K extends MessageEventKind = MessageEventKind> = K exte
         };
         /** An order adds no fields; read it from `message.order`. */
         order: Record<never, never>;
-        /** A system message adds no fields; read it from `message.system`. */
-        system: Record<never, never>;
+        /** Fields of a system message; the rest is in `message.system`. */
+        system: {
+          /**
+           * The user's ids before and after a phone number change, for a
+           * `user_changed_number` or `user_changed_user_id` system message;
+           * `undefined` for any other. Re-key the user from this, never from
+           * `user`, which may name the user as they were before the change.
+           */
+          readonly identityChange: IdentityChange | undefined;
+        };
         /** Fields of an edit. */
         edit: {
           /** Id of the message that was edited. */
@@ -333,6 +356,25 @@ export type StatusEvent<S extends StatusEventKind = StatusEventKind> = S extends
       readonly recipientId: string | undefined;
       /** The recipient's business-scoped user id (`recipient_user_id`), when Meta sends one. */
       readonly recipientUserId: string | undefined;
+      /**
+       * The recipient's entry in `value.contacts`: the one whose `wa_id` equals
+       * `recipientId` or whose `user_id` equals `recipientUserId`, else the only
+       * one (unless its `user_id` names someone else), else `undefined`. Meta
+       * sends contacts with `sent`, `delivered` and `read`, and the username
+       * only with `delivered` and `read`. `undefined` for a status whose
+       * `recipient_type` is `group`, which names no user.
+       */
+      readonly contact: InboundContact | undefined;
+      /**
+       * The recipient, business-scoped user id first. Each id comes from the
+       * status (`recipient_user_id`, `recipient_parent_user_id`,
+       * `recipient_id`) or, when the status leaves it out, from `contact`;
+       * `username` and `profileName` come from `contact`. The first `sent`
+       * status of a message sent to a phone number carries both ids: link them
+       * there. `undefined` for a status whose `recipient_type` is `group`, which
+       * names a group, and when neither a user id nor a phone number is known.
+       */
+      readonly user: UserIdentity | undefined;
       /** The status as Meta sent it. */
       readonly status: S extends 'unknown' ? string : S;
       /** The `biz_opaque_callback_data` the message was sent with. */
@@ -446,6 +488,23 @@ export interface PhoneNumberNameEvent extends EventBase {
   readonly update: PhoneNumberNameUpdate;
 }
 
+/**
+ * The username of a business phone number changed status
+ * (`business_username_updates`).
+ */
+export interface PhoneNumberUsernameEvent extends EventBase {
+  /** `phone_number.username`. */
+  readonly name: 'phone_number.username';
+  /** The username whose status changed; `undefined` when `status` is `deleted`. */
+  readonly username: string | undefined;
+  /** `approved`, `reserved` or `deleted`; any other value as Meta sent it. */
+  readonly status: string;
+  /** Why, when Meta says: `revoked` when Meta revoked the username. */
+  readonly context: string | undefined;
+  /** The change as Meta sent it. */
+  readonly update: BusinessUsernameUpdate;
+}
+
 /** A user stopped or resumed marketing messages (one item of `user_preferences`). */
 export interface UserPreferenceEvent extends EventBase {
   /** `user.preference`. */
@@ -457,6 +516,14 @@ export interface UserPreferenceEvent extends EventBase {
   readonly waId: string | undefined;
   /** The user's business-scoped user id (`user_id`), when Meta sends one. */
   readonly userId: string | undefined;
+  /**
+   * The user, business-scoped user id first. Each id comes from the item
+   * (`user_id`, `parent_user_id`, `wa_id`) or, when the item leaves it out,
+   * from its `value.contacts` entry, which also gives `username` and
+   * `profileName`. `undefined` when neither a user id nor a phone number is
+   * known.
+   */
+  readonly user: UserIdentity | undefined;
   /** What the preference is about: `marketing_messages`. */
   readonly category: string;
   /** `stop` or `resume`. */
@@ -487,6 +554,7 @@ export type WebhookEvent =
   | AccountUpdateEvent
   | PhoneNumberQualityEvent
   | PhoneNumberNameEvent
+  | PhoneNumberUsernameEvent
   | UnknownChangeEvent
   | UserPreferenceEvent;
 

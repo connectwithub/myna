@@ -1,6 +1,7 @@
-import type { InboundContact, InboundMessage, InboundMessageType } from '@mynakit/cloud-api';
+import type { InboundMessage, InboundMessageType } from '@mynakit/cloud-api';
 import { type ChangeContext, eventBase, fromUnixSeconds } from './base.js';
 import { classifyWebhookError } from './errors.js';
+import { contactFor, identityChangeOf, userOf } from './identity.js';
 import { messageKey } from './keys.js';
 import { messageEventName } from './names.js';
 import type { MessageEvent } from './types.js';
@@ -30,38 +31,25 @@ function isReply<R extends ReplyType>(
   return message.interactive.type === type;
 }
 
-/**
- * The sender's entry in `value.contacts`: the one whose `wa_id` equals `from` or
- * whose `user_id` equals `from_user_id`, else the only one, else `undefined`. A
- * user's `wa_id` and phone number can differ, so with several contacts and no
- * match nothing is guessed.
- */
-function contactOf(
-  message: InboundMessage,
-  contacts: ReadonlyArray<InboundContact>,
-): InboundContact | undefined {
-  const { from, from_user_id: userId } = message;
-  return (
-    contacts.find(
-      (contact) =>
-        (from !== undefined && contact.wa_id === from) ||
-        (userId !== undefined && contact.user_id === userId),
-    ) ?? (contacts.length === 1 ? contacts[0] : undefined)
-  );
-}
-
 /** The base fields and the fields every message event has, for the event called `name`. */
 function shared<N extends MessageEvent['name']>(
   name: N,
   message: InboundMessage,
   change: ChangeContext,
 ) {
+  const contact = contactFor(change.contacts, message.from, message.from_user_id);
+  const ids = {
+    userId: message.from_user_id,
+    parentUserId: message.from_parent_user_id,
+    phone: message.from,
+  };
   return {
     ...eventBase(change, name, messageKey(message.id), fromUnixSeconds(message.timestamp)),
     messageId: message.id,
     from: message.from,
     fromUserId: message.from_user_id,
-    contact: contactOf(message, change.contacts),
+    contact,
+    user: userOf(ids, contact),
     replyTo: message.context?.id,
     referral: message.referral,
   };
@@ -96,7 +84,13 @@ function parseFlowResponse(json: string): {
  *   user id; Meta leaves the number out for a user with a username whose number
  *   it cannot share.
  * - `contact` is the `value.contacts` entry whose `wa_id` equals `from` or whose
- *   `user_id` equals `fromUserId`, else the only entry, else `undefined`.
+ *   `user_id` equals `fromUserId`, else the only entry (unless its `user_id`
+ *   names someone else), else `undefined`.
+ * - `user` is the sender, business-scoped user id first: each id the message
+ *   leaves out is taken from `contact`, and so are the username and the
+ *   profile name.
+ * - A system message reporting a number change (`user_changed_number` or
+ *   `user_changed_user_id`) has `identityChange`, the ids before and after.
  * - `replyTo` is `context.id` and `referral` is the Click to WhatsApp ad object,
  *   on any kind.
  * - A reaction without an `emoji` (or with an empty one) has `emoji: undefined`:
@@ -189,7 +183,10 @@ export function messageEvent(message: InboundMessage, change: ChangeContext): Me
   }
   if (isType(message, 'interactive')) return interactiveEvent(message, change);
   if (isType(message, 'order')) return { ...shared('message.order', message, change), message };
-  if (isType(message, 'system')) return { ...shared('message.system', message, change), message };
+  if (isType(message, 'system')) {
+    const identityChange = identityChangeOf(message);
+    return { ...shared('message.system', message, change), message, identityChange };
+  }
   if (isType(message, 'edit')) {
     return {
       ...shared('message.edit', message, change),

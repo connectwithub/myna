@@ -19,8 +19,10 @@ const DEFAULT_INTERVAL_MS = 250;
 
 /** What the statuses of one send echo from it. */
 interface SendFacts {
-  /** The send's `to` without a leading `+`. */
-  readonly recipientId: string;
+  /** The send's `to` without a leading `+`, or `null` for a send to a `recipient`. */
+  readonly recipientId: string | null;
+  /** The send's `recipient`: the business-scoped user id it was sent to. */
+  readonly recipientUserId: string | undefined;
   /** The send's `biz_opaque_callback_data`. */
   readonly callbackData: string | undefined;
   /** What `sent` and `delivered` report. */
@@ -156,6 +158,7 @@ function statusPayload(
   const common = {
     messageId: message.id,
     recipientId: facts.recipientId,
+    recipientUserId: facts.recipientUserId,
     callbackData: facts.callbackData,
     timestamp,
   };
@@ -185,22 +188,28 @@ function statusPayload(
 
 /**
  * What a send's statuses echo: the recipient, the callback data and the
- * pricing. A template send is priced at its template's category (lower case),
- * or `utility` when the fake holds no template of that name; any other send is
- * a free service reply.
+ * pricing. A send to a phone number (`to`) names the recipient by that number
+ * and its sample business-scoped user id; a send to a business-scoped user id
+ * (`recipient`) by that id alone, as Meta does when it cannot share the
+ * recipient's number. A template send is priced at its template's category
+ * (lower case), or `utility` when the fake holds no template of that name; any
+ * other send is a free service reply.
  */
 function sendFacts(
   message: AcceptedMessage,
   templates: ReadonlyArray<FakeStoredTemplate>,
 ): SendFacts {
   const payload = isRecord(message.payload) ? message.payload : {};
-  const to = typeof payload.to === 'string' ? payload.to.trim().replace(/^\+/, '') : '';
+  const to = typeof payload.to === 'string' ? payload.to.trim().replace(/^\+/, '') : undefined;
+  const recipient =
+    to === undefined && typeof payload.recipient === 'string'
+      ? { recipientId: null, recipientUserId: payload.recipient.trim() }
+      : { recipientId: to ?? '', recipientUserId: undefined };
   const callbackData =
     typeof payload.biz_opaque_callback_data === 'string'
       ? payload.biz_opaque_callback_data
       : undefined;
-  if (payload.type !== 'template')
-    return { recipientId: to, callbackData, pricing: SERVICE_PRICING };
+  if (payload.type !== 'template') return { ...recipient, callbackData, pricing: SERVICE_PRICING };
 
   const sent = isRecord(payload.template) ? payload.template : {};
   const language = isRecord(sent.language) ? sent.language.code : undefined;
@@ -209,7 +218,7 @@ function sendFacts(
       template.name === sent.name && (language === undefined || template.language === language),
   );
   return {
-    recipientId: to,
+    ...recipient,
     callbackData,
     pricing: {
       billable: true,

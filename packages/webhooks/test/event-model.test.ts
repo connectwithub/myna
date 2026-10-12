@@ -6,6 +6,7 @@ import {
   messageKey,
   phoneNumberNameKey,
   phoneNumberQualityKey,
+  phoneNumberUsernameKey,
   statusKey,
   templateCategoryKey,
   templateQualityKey,
@@ -32,9 +33,9 @@ const message = (fields: Record<string, unknown>) =>
   ({ from: '15550001111', id: 'wamid.1', timestamp: '1790000000', ...fields }) as InboundMessage;
 
 describe('WEBHOOK_EVENT_NAMES', () => {
-  it('lists the 35 events in table order, each once', () => {
-    expect(WEBHOOK_EVENT_NAMES).toHaveLength(35);
-    expect(new Set(WEBHOOK_EVENT_NAMES).size).toBe(35);
+  it('lists the 36 events in table order, each once', () => {
+    expect(WEBHOOK_EVENT_NAMES).toHaveLength(36);
+    expect(new Set(WEBHOOK_EVENT_NAMES).size).toBe(36);
     expect(WEBHOOK_EVENT_NAMES.slice(0, 3)).toEqual([
       'message.text',
       'message.image',
@@ -58,6 +59,7 @@ describe('WEBHOOK_EVENT_NAMES', () => {
       'account.update',
       'phone_number.quality',
       'phone_number.name',
+      'phone_number.username',
       'change.unknown',
       'user.preference',
     ]);
@@ -166,6 +168,9 @@ describe('dedupe keys', () => {
     expect(phoneNumberNameKey('2', '15550000000', 'APPROVED', 1790000000)).toBe(
       'phone_number.name:2:15550000000:APPROVED:1790000000',
     );
+    expect(phoneNumberUsernameKey('2', '15550000000', 'approved', 'myna.test', 1790000000)).toBe(
+      'phone_number.username:2:15550000000:approved:myna.test:1790000000',
+    );
   });
 
   it('key a preference change by user, category, value and its own timestamp', () => {
@@ -174,13 +179,13 @@ describe('dedupe keys', () => {
     );
   });
 
-  it('key a preference change by the business-scoped user id when the wa_id is absent', () => {
+  it('key a preference change by the business-scoped user id first, with or without the wa_id', () => {
     expect(
       userPreferenceKey(undefined, 'marketing_messages', 'stop', 1790000000, 'US.4821093716'),
     ).toBe('user.preference:US.4821093716:marketing_messages:stop:1790000000');
     expect(
       userPreferenceKey('15550001111', 'marketing_messages', 'stop', 1790000000, 'US.4821093716'),
-    ).toBe('user.preference:15550001111:marketing_messages:stop:1790000000');
+    ).toBe('user.preference:US.4821093716:marketing_messages:stop:1790000000');
   });
 
   it('leave an absent part empty', () => {
@@ -189,6 +194,9 @@ describe('dedupe keys', () => {
       'phone_number.name:2::PENDING:',
     );
     expect(userPreferenceKey('1', 'c', 'v', undefined)).toBe('user.preference:1:c:v:');
+    expect(phoneNumberUsernameKey('2', '15550000000', 'deleted', undefined, 1790000000)).toBe(
+      'phone_number.username:2:15550000000:deleted::1790000000',
+    );
   });
 
   it('tell genuine repeats of a template update apart by time', () => {
@@ -245,7 +253,7 @@ describe('event types', () => {
     expectTypeOf<EventFor<'status'>>().toEqualTypeOf<StatusEvent>();
     expectTypeOf<EventFor<'*'>>().toEqualTypeOf<WebhookEvent>();
     expectTypeOf<EventFor<'phone_number'>['name']>().toEqualTypeOf<
-      'phone_number.quality' | 'phone_number.name'
+      'phone_number.quality' | 'phone_number.name' | 'phone_number.username'
     >();
   });
 

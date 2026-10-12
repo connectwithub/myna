@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { WebhookPayloadSchema } from '@mynakit/cloud-api';
 import { describe, expect, it } from 'vitest';
 import {
@@ -15,7 +17,11 @@ import { isPlaceholder, PLACEHOLDERS, scrub } from './support/scrub.js';
 
 // Recorded webhooks are committed, so none may hold a live credential, a real
 // phone number or id, or anything shaped like an access token or an app secret.
-// The check reports what it found and where, never the value itself.
+// The check reports what it found and where, never the value itself. The webhooks
+// written by hand from Meta's documentation are held to the same rules.
+
+/** `packages/webhooks/test/documented/`. */
+const DOCUMENTED_DIR = fileURLToPath(new URL('./documented/', import.meta.url));
 
 /** Keys whose numbers and digit strings are Unix times, not phone numbers. */
 const TIME_KEYS = new Set([
@@ -105,21 +111,53 @@ function privatePayload() {
   };
 }
 
+/**
+ * What in the JSON files below `root` must not be committed, one line per finding,
+ * each naming the file. A file that is not JSON is a finding too.
+ */
+function leaksBelow(root: string, secrets: Readonly<Record<string, string>>): string[] {
+  return listFixtureFiles(root).flatMap((file) => {
+    const text = readFileSync(join(root, file), 'utf8');
+    const named = findSecrets(text, secrets).map((what) => `${file}: ${what}`);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return [...named, `${file}: is not valid JSON`];
+    }
+    return [...named, ...findLeaks(parsed, secrets).map((what) => `${file}: ${what}`)];
+  });
+}
+
 describe('recorded fixtures', () => {
   it('hold no live value, no access token, no app secret and no real phone number', () => {
-    const secrets = liveVariables();
-    const leaks = listFixtureFiles().flatMap((file) => {
-      const text = readFileSync(join(FIXTURES_DIR, file), 'utf8');
-      const named = findSecrets(text, secrets).map((what) => `${file}: ${what}`);
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        return [...named, `${file}: is not valid JSON`];
-      }
-      return [...named, ...findLeaks(parsed, secrets).map((what) => `${file}: ${what}`)];
+    expect(leaksBelow(FIXTURES_DIR, liveVariables())).toEqual([]);
+  });
+});
+
+describe('documented fixtures', () => {
+  it('are there to be checked', () => {
+    expect(listFixtureFiles(DOCUMENTED_DIR).length).toBeGreaterThan(0);
+  });
+
+  it('hold no live value, no access token, no app secret and no real phone number', () => {
+    expect(leaksBelow(DOCUMENTED_DIR, liveVariables())).toEqual([]);
+  });
+
+  it('are made of the scrubber’s placeholders: scrubbing a body changes nothing', () => {
+    const changed = listFixtureFiles(DOCUMENTED_DIR).filter((file) => {
+      const { body } = JSON.parse(readFileSync(join(DOCUMENTED_DIR, file), 'utf8')) as {
+        body: unknown;
+      };
+      return !isDeepStrictEqual(scrub(body), body);
     });
-    expect(leaks).toEqual([]);
+    expect(changed).toEqual([]);
+  });
+
+  it('would notice a body that holds a real value, which scrubbing changes', () => {
+    const body = privatePayload();
+    expect(isDeepStrictEqual(scrub(body), body)).toBe(false);
+    expect(isDeepStrictEqual(scrub(scrub(body)), scrub(body))).toBe(true);
   });
 });
 

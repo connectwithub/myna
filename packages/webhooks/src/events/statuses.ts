@@ -1,6 +1,7 @@
 import type { DeliveryStatus, MessageStatus } from '@mynakit/cloud-api';
 import { type ChangeContext, eventBase, fromUnixSeconds } from './base.js';
 import { classifyWebhookError } from './errors.js';
+import { contactFor, userOf } from './identity.js';
 import { statusKey } from './keys.js';
 import type { StatusEvent, StatusEventKind } from './types.js';
 
@@ -17,6 +18,15 @@ function shared<N extends `status.${StatusEventKind}`>(
   update: MessageStatus,
   change: ChangeContext,
 ) {
+  const contact =
+    update.recipient_type === 'group'
+      ? undefined
+      : contactFor(change.contacts, update.recipient_id, update.recipient_user_id);
+  const ids = {
+    userId: update.recipient_user_id,
+    parentUserId: update.recipient_parent_user_id,
+    phone: update.recipient_id,
+  };
   return {
     ...eventBase(
       change,
@@ -27,6 +37,8 @@ function shared<N extends `status.${StatusEventKind}`>(
     messageId: update.id,
     recipientId: update.recipient_id,
     recipientUserId: update.recipient_user_id,
+    contact,
+    user: update.recipient_type === 'group' ? undefined : userOf(ids, contact),
     callbackData: update.biz_opaque_callback_data,
     pricing: update.pricing,
     conversation: update.conversation,
@@ -40,7 +52,13 @@ function shared<N extends `status.${StatusEventKind}`>(
  *
  * `recipientId` is the recipient's phone number and `recipientUserId` their
  * business-scoped user id; Meta leaves the number out when the message went to a
- * user id and it cannot share the number.
+ * user id and it cannot share the number. `contact` is the `value.contacts` entry
+ * whose `wa_id` equals `recipientId` or whose `user_id` equals `recipientUserId`,
+ * else the only entry (unless its `user_id` names someone else), else
+ * `undefined`; Meta sends contacts with `sent`, `delivered` and `read`. `user` is
+ * the recipient, business-scoped user id first, each id the status leaves out
+ * taken from `contact`. Both are `undefined` for a status whose `recipient_type`
+ * is `group`, which names a group rather than a user.
  *
  * `occurredAt` is the update's own `timestamp`. `callbackData`, `pricing` and
  * `conversation` are Meta's values when the update carries them and `undefined`

@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "source": "Business-scoped user IDs (Meta for Developers), updated 2026-09-15",
+    "writtenOn": "2026-10-11",
+    "events": ["phone_number.username"]
+  },
+  "body": {
+    "object": "whatsapp_business_account",
+    "entry": [
+      {
+        "id": "200000000000001",
+        "time": 1790000000,
+        "changes": [
+          {
+            "field": "business_username_updates",
+            "value": {
+              "display_phone_number": "15550000000",
+              "status": "deleted"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

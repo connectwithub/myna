@@ -123,6 +123,8 @@ const TOKEN_KEYS = new Set([
   'parent_user_id',
   'from_parent_user_id',
   'recipient_parent_user_id',
+  'previous_user_id',
+  'previous_parent_user_id',
   'ctwa_clid',
   'biz_opaque_callback_data',
   'identity_key_hash',
@@ -154,12 +156,13 @@ const TEXT_UNDER: Readonly<Record<string, ReadonlySet<string>>> = {
 
 /**
  * Replace every private value in a recorded webhook body with a fixed
- * placeholder: phone numbers and WhatsApp ids, business-scoped user ids and
- * usernames, profile and contact names, the
- * business account and phone-number ids, `wamid`s, media ids and URLs, message
- * text, captions, file names, locations, contact cards, referral fields,
- * callback data, flow answers and tokens, identity key hashes, conversation and
- * group ids, template ids, and anything shaped like an access token.
+ * placeholder: phone numbers and WhatsApp ids, business-scoped user ids (current
+ * and previous) and usernames (users' and the business's), profile and contact
+ * names, the business account and phone-number ids, `wamid`s, media ids and
+ * URLs, message text, captions, file names, locations, contact cards, referral
+ * fields, callback data, flow answers and tokens, identity key hashes,
+ * conversation and group ids, template ids, and anything shaped like an access
+ * token.
  *
  * A contact's `vcard` repeats its name and numbers inside base64, so it is not
  * edited: the whole value is replaced by a new vCard that holds only the
@@ -246,6 +249,8 @@ export function scrub<T>(value: T, secrets: ScrubSecrets = {}): T {
     if ((key === 'name' || key === 'username') && parent.key === 'profile') {
       return text(node, 'name');
     }
+    // A business's own username, as in `business_username_updates`.
+    if (key === 'username') return counted(node, 'token');
     if (NAME_KEYS.has(key)) return text(node, 'name');
     if (key === 'requested_verified_name' || key === 'verified_name')
       return PLACEHOLDERS.verifiedName;

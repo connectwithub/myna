@@ -59,8 +59,18 @@ export const SimulatedEventInputSchema = z.strictObject({
   fromUserId: z
     .string()
     .min(1)
+    .nullable()
     .optional()
-    .describe('message.*: the sender’s business-scoped user id (from_user_id).'),
+    .describe(
+      'message.*: the sender’s business-scoped user id (from_user_id and the contact’s user_id), or null for none, the phone-number-only shape. Default: a sample id derived from the sender’s number.',
+    ),
+  parentUserId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'message.*, status.* and user.preference: the user’s parent business-scoped user id (from_parent_user_id, recipient_parent_user_id or parent_user_id, and the contact’s parent_user_id). Default: none.',
+    ),
   profileName: z.string().optional().describe('message.*: the sender’s profile name.'),
   timestamp: TimeSchema.optional().describe(
     'message.*, status.* and user.preference: when it happened, in Unix seconds. Default: now.',
@@ -140,8 +150,14 @@ export const SimulatedEventInputSchema = z.strictObject({
   order: WireObjectSchema.optional().describe(
     'message.order: the order object, in Meta’s wire format.',
   ),
+  systemType: z
+    .enum(['user_changed_number', 'user_changed_user_id'])
+    .optional()
+    .describe(
+      'message.system: user_changed_number (the default), a move to a new phone number, or user_changed_user_id, a new business-scoped user id without the new number. Both carry the new user_id and the previous_user_id.',
+    ),
   system: WireObjectSchema.optional().describe(
-    'message.system: the system object, in Meta’s wire format.',
+    'message.system: the system object, in Meta’s wire format, sent as given instead of systemType’s.',
   ),
   originalMessageId: z
     .string()
@@ -185,8 +201,11 @@ export const SimulatedEventInputSchema = z.strictObject({
   recipientUserId: z
     .string()
     .min(1)
+    .nullable()
     .optional()
-    .describe('status.*: the recipient’s business-scoped user id (recipient_user_id).'),
+    .describe(
+      'status.*: the recipient’s business-scoped user id (recipient_user_id and the contact’s user_id), or null for none, the phone-number-only shape. Default: a sample id derived from the recipient’s number, except on a failed status of a message sent to a number.',
+    ),
   callbackData: z
     .string()
     .max(LIMITS.callbackData)
@@ -202,7 +221,12 @@ export const SimulatedEventInputSchema = z.strictObject({
   conversation: ConversationSchema.optional().describe(
     'status.*: a conversation object in Meta’s wire format. Absent by default, as on current Graph versions.',
   ),
-  status: z.string().optional().describe('status.unknown: the status value.'),
+  status: z
+    .string()
+    .optional()
+    .describe(
+      'status.unknown: the status value. phone_number.username: approved (the default), reserved or deleted.',
+    ),
   time: TimeSchema.optional().describe(
     'template.*, account.update, phone_number.* and change.unknown: entry.time, in Unix seconds. Default: now.',
   ),
@@ -246,6 +270,17 @@ export const SimulatedEventInputSchema = z.strictObject({
     .describe('phone_number.name: the decision, e.g. APPROVED or REJECTED.'),
   requestedName: z.string().optional().describe('phone_number.name: the requested display name.'),
   rejectionReason: z.string().optional().describe('phone_number.name: why a name was rejected.'),
+  username: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'message.* but message.system, status.delivered, status.read and user.preference: the user’s username (the contact’s profile.username). phone_number.username: the business’s username; left out when status is deleted.',
+    ),
+  context: z
+    .string()
+    .optional()
+    .describe('phone_number.username: why, e.g. revoked when Meta revoked the username.'),
   field: z.string().optional().describe('change.unknown: the webhook field.'),
   value: WireObjectSchema.optional().describe(
     'change.unknown: the change’s value, in Meta’s wire format.',
@@ -259,8 +294,11 @@ export const SimulatedEventInputSchema = z.strictObject({
   userId: z
     .string()
     .min(1)
+    .nullable()
     .optional()
-    .describe('user.preference: the user’s business-scoped user id.'),
+    .describe(
+      'user.preference: the user’s business-scoped user id, or null for none, the phone-number-only shape. Default: a sample id derived from the user’s number.',
+    ),
   category: z
     .string()
     .optional()
@@ -275,18 +313,22 @@ const MESSAGE = [
   'id',
   'from',
   'fromUserId',
+  'parentUserId',
   'profileName',
   'timestamp',
   'replyTo',
   'referral',
   'forwarded',
 ] as const;
-const MEDIA = [...MESSAGE, 'mediaId', 'mimeType'] as const;
+/** The fields of a message that lists its sender in contacts: all but message.system. */
+const LISTED = [...MESSAGE, 'username'] as const;
+const MEDIA = [...LISTED, 'mediaId', 'mimeType'] as const;
 const ERROR = ['code', 'title', 'message', 'details'] as const;
 const STATUS = [
   'messageId',
   'recipientId',
   'recipientUserId',
+  'parentUserId',
   'callbackData',
   'pricing',
   'conversation',
@@ -300,28 +342,28 @@ const TEMPLATE = ['time', 'templateId', 'templateName', 'language'] as const;
  * for the chosen event is refused.
  */
 export const BUILD_INPUT_FIELDS = {
-  'message.text': [...MESSAGE, 'body'],
+  'message.text': [...LISTED, 'body'],
   'message.image': [...MEDIA, 'caption'],
   'message.video': [...MEDIA, 'caption'],
   'message.audio': [...MEDIA, 'voice'],
   'message.document': [...MEDIA, 'caption', 'filename'],
   'message.sticker': [...MEDIA, 'animated'],
-  'message.reaction': [...MESSAGE, 'targetMessageId', 'emoji'],
-  'message.location': [...MESSAGE, 'latitude', 'longitude', 'name', 'address'],
-  'message.contacts': [...MESSAGE, 'contacts'],
-  'message.button': [...MESSAGE, 'payload', 'text'],
-  'message.button_reply': [...MESSAGE, 'buttonId', 'title'],
-  'message.list_reply': [...MESSAGE, 'rowId', 'title', 'description'],
-  'message.flow_reply': [...MESSAGE, 'flowToken', 'response'],
-  'message.order': [...MESSAGE, 'order'],
-  'message.system': [...MESSAGE, 'system'],
-  'message.edit': [...MESSAGE, 'originalMessageId', 'message'],
-  'message.revoke': [...MESSAGE, 'originalMessageId'],
-  'message.unsupported': [...MESSAGE, ...ERROR, 'unsupportedType'],
-  'message.unknown': [...MESSAGE, 'type', 'fields'],
+  'message.reaction': [...LISTED, 'targetMessageId', 'emoji'],
+  'message.location': [...LISTED, 'latitude', 'longitude', 'name', 'address'],
+  'message.contacts': [...LISTED, 'contacts'],
+  'message.button': [...LISTED, 'payload', 'text'],
+  'message.button_reply': [...LISTED, 'buttonId', 'title'],
+  'message.list_reply': [...LISTED, 'rowId', 'title', 'description'],
+  'message.flow_reply': [...LISTED, 'flowToken', 'response'],
+  'message.order': [...LISTED, 'order'],
+  'message.system': [...MESSAGE, 'systemType', 'system'],
+  'message.edit': [...LISTED, 'originalMessageId', 'message'],
+  'message.revoke': [...LISTED, 'originalMessageId'],
+  'message.unsupported': [...LISTED, ...ERROR, 'unsupportedType'],
+  'message.unknown': [...LISTED, 'type', 'fields'],
   'status.sent': STATUS,
-  'status.delivered': STATUS,
-  'status.read': STATUS,
+  'status.delivered': [...STATUS, 'username'],
+  'status.read': [...STATUS, 'username'],
   'status.played': STATUS,
   'status.failed': [...STATUS, ...ERROR],
   'status.deleted': STATUS,
@@ -339,8 +381,17 @@ export const BUILD_INPUT_FIELDS = {
   'account.update': ['time', 'event'],
   'phone_number.quality': ['time', 'event', 'dailyConversationLimit'],
   'phone_number.name': ['time', 'decision', 'requestedName', 'rejectionReason'],
+  'phone_number.username': ['time', 'username', 'status', 'context'],
   'change.unknown': ['time', 'field', 'value'],
-  'user.preference': ['waId', 'userId', 'category', 'preference', 'timestamp'],
+  'user.preference': [
+    'waId',
+    'userId',
+    'parentUserId',
+    'username',
+    'category',
+    'preference',
+    'timestamp',
+  ],
 } as const satisfies {
   readonly [N in WebhookEventName]: ReadonlyArray<keyof BuildInput[N] & keyof SimulatedEventInput>;
 };

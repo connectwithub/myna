@@ -182,6 +182,11 @@ const ROWS: Readonly<Record<WebhookEvent['name'], Row>> = {
     { display_phone_number: DISPLAY, decision: 'APPROVED', requested_verified_name: 'Myna' },
     `phone_number.name:${WABA}:${DISPLAY}:APPROVED:${ENTRY_TIME}`,
   ),
+  'phone_number.username': fieldRow(
+    'business_username_updates',
+    { display_phone_number: DISPLAY, username: 'myna.test', status: 'approved' },
+    `phone_number.username:${WABA}:${DISPLAY}:approved:myna.test:${ENTRY_TIME}`,
+  ),
   'change.unknown': fieldRow('flows', { event: 'FLOW_STATUS_CHANGE', flow_id: '1' }, undefined),
   'user.preference': {
     payload: body('user_preferences', {

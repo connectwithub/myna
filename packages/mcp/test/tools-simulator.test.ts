@@ -304,6 +304,164 @@ describe('simulate_build', () => {
     expect(JSON.stringify(outcome.structured?.payload)).toContain('wamid.ORIGINAL');
   });
 
+  it('builds a business username change from its username, status and context', async () => {
+    harness = await startHarness();
+    const outcome = await call('simulate_build', {
+      event: 'phone_number.username',
+      input: { username: 'myna.shop', status: 'approved', context: 'revoked', time: 1790000000 },
+    });
+    expect(outcome.isError, outcome.summary).toBe(false);
+    const [event] = toWebhookEvents(outcome.structured?.payload).events;
+    expect(event).toMatchObject({
+      name: 'phone_number.username',
+      username: 'myna.shop',
+      status: 'approved',
+      context: 'revoked',
+    });
+    expect(event?.key).toMatch(/^phone_number\.username:.*:approved:myna\.shop:1790000000$/);
+
+    const deleted = await call('simulate_build', {
+      event: 'phone_number.username',
+      input: { status: 'deleted' },
+    });
+    const [gone] = toWebhookEvents(deleted.structured?.payload).events;
+    expect(gone).toMatchObject({ name: 'phone_number.username', status: 'deleted' });
+    expect(gone).toHaveProperty('username', undefined);
+  });
+
+  it('refuses a username field for an event that does not take it', async () => {
+    harness = await startHarness();
+    const error = errorOf(
+      await call('simulate_build', { event: 'phone_number.name', input: { context: 'revoked' } }),
+    );
+    expect(error.kind).toBe('validation');
+    expect(error.issues).toEqual([
+      {
+        path: ['input', 'context'],
+        message: 'phone_number.name takes time, decision, requestedName, rejectionReason',
+      },
+    ]);
+  });
+
+  it('names users by user id, username and parent id from the identity inputs', async () => {
+    harness = await startHarness();
+    const message = await call('simulate_build', {
+      event: 'message.text',
+      input: { from: null, fromUserId: 'US.71', username: 'ana.k', parentUserId: 'US.ENT.72' },
+    });
+    expect(message.isError, message.summary).toBe(false);
+    const [text] = toWebhookEvents(message.structured?.payload).events;
+    expect(text).toMatchObject({
+      name: 'message.text',
+      user: {
+        key: 'US.71',
+        userId: 'US.71',
+        parentUserId: 'US.ENT.72',
+        phone: undefined,
+        username: 'ana.k',
+      },
+    });
+
+    const status = await call('simulate_build', {
+      event: 'status.read',
+      input: { recipientId: ALICE, username: 'ana.k', parentUserId: 'US.ENT.72' },
+    });
+    const [read] = toWebhookEvents(status.structured?.payload).events;
+    expect(read).toMatchObject({
+      name: 'status.read',
+      contact: { wa_id: ALICE, profile: { username: 'ana.k' }, parent_user_id: 'US.ENT.72' },
+      user: { phone: ALICE, username: 'ana.k', parentUserId: 'US.ENT.72' },
+    });
+    expect(read?.name === 'status.read' && read.user?.key).toMatch(/^US\.\d{20}$/);
+
+    const preference = await call('simulate_build', {
+      event: 'user.preference',
+      input: { waId: null, userId: 'US.73', username: 'ana.k', parentUserId: 'US.ENT.72' },
+    });
+    const [stop] = toWebhookEvents(preference.structured?.payload).events;
+    expect(stop).toMatchObject({
+      name: 'user.preference',
+      user: { key: 'US.73', username: 'ana.k', parentUserId: 'US.ENT.72' },
+    });
+  });
+
+  it('takes null for each user id, building the phone-number-only shape', async () => {
+    harness = await startHarness();
+    const cases = [
+      ['message.text', { from: BOB, fromUserId: null }, 'from_user_id'],
+      ['status.delivered', { recipientId: BOB, recipientUserId: null }, 'recipient_user_id'],
+      ['user.preference', { waId: BOB, userId: null }, 'user_id'],
+    ] as const;
+    for (const [event, input, field] of cases) {
+      const outcome = await call('simulate_build', { event, input });
+      expect(outcome.isError, outcome.summary).toBe(false);
+      expect(JSON.stringify(outcome.structured?.payload)).not.toContain(`"${field}"`);
+      const [built] = toWebhookEvents(outcome.structured?.payload).events;
+      expect(built).toMatchObject({
+        name: event,
+        user: { key: BOB, phone: BOB, userId: undefined },
+      });
+    }
+  });
+
+  it('builds a user id change for systemType user_changed_user_id', async () => {
+    harness = await startHarness();
+    const outcome = await call('simulate_build', {
+      event: 'message.system',
+      input: { from: null, fromUserId: 'US.71', systemType: 'user_changed_user_id' },
+    });
+    expect(outcome.isError, outcome.summary).toBe(false);
+    const [event] = toWebhookEvents(outcome.structured?.payload).events;
+    expect(event).toMatchObject({
+      name: 'message.system',
+      identityChange: {
+        type: 'user_changed_user_id',
+        previous: { userId: 'US.71', phone: undefined },
+        current: { userId: expect.stringMatching(/^US\.\d{20}$/), phone: undefined },
+      },
+    });
+  });
+
+  it('refuses identity inputs an event does not take, and a sender named by nothing', async () => {
+    harness = await startHarness();
+    const system = errorOf(
+      await call('simulate_build', { event: 'message.system', input: { username: 'ana.k' } }),
+    );
+    expect(system.kind).toBe('validation');
+    expect(system.issues).toEqual([
+      { path: ['input', 'username'], message: expect.stringMatching(/^message\.system takes /) },
+    ]);
+    const sent = errorOf(
+      await call('simulate_build', { event: 'status.sent', input: { username: 'ana.k' } }),
+    );
+    expect(sent.issues).toEqual([
+      { path: ['input', 'username'], message: expect.stringMatching(/^status\.sent takes /) },
+    ]);
+    const text = errorOf(
+      await call('simulate_build', {
+        event: 'message.text',
+        input: { systemType: 'user_changed_number' },
+      }),
+    );
+    expect(text.issues).toEqual([
+      { path: ['input', 'systemType'], message: expect.stringMatching(/^message\.text takes /) },
+    ]);
+    const unknownType = await call('simulate_build', {
+      event: 'message.system',
+      input: { systemType: 'other' },
+    });
+    expect(unknownType.isError).toBe(true);
+    expect(unknownType.structured).toBeUndefined();
+    const nobody = errorOf(
+      await call('simulate_build', {
+        event: 'message.text',
+        input: { from: null, fromUserId: null },
+      }),
+    );
+    expect(nobody.kind).toBe('validation');
+    expect(nobody.message).toContain('Cannot build message.text');
+  });
+
   it('refuses an error message given as an object, and an edit given as a string', async () => {
     harness = await startHarness();
     const failed = errorOf(

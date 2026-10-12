@@ -437,6 +437,63 @@ describe('account and phone number events', () => {
     expect(event.requestedName).toBeUndefined();
     expect(event).toHaveProperty('requestedName');
   });
+
+  it('reads a username status change, with its context', () => {
+    const update = {
+      display_phone_number: '15550000000',
+      username: 'myna.shop',
+      status: 'approved',
+      context: 'revoked',
+    };
+    const event = eventOf(
+      'phone_number.username',
+      envelope('business_username_updates', update, ENTRY_TIME),
+    );
+    expect(event).toMatchObject({
+      key: `phone_number.username:${WABA}:15550000000:approved:myna.shop:${ENTRY_TIME}`,
+      field: 'business_username_updates',
+      username: 'myna.shop',
+      status: 'approved',
+      context: 'revoked',
+      update,
+      occurredAt: new Date(ENTRY_TIME * 1000),
+    });
+    expect(event.displayPhoneNumber).toBeUndefined();
+  });
+
+  it('gives a deleted username no username, and context undefined when Meta omits it', () => {
+    const event = eventOf(
+      'phone_number.username',
+      envelope(
+        'business_username_updates',
+        { display_phone_number: '15550000000', status: 'deleted' },
+        ENTRY_TIME,
+      ),
+    );
+    expect(event.username).toBeUndefined();
+    expect(event).toHaveProperty('username');
+    expect(event.context).toBeUndefined();
+    expect(event).toHaveProperty('context');
+    expect(event.key).toBe(`phone_number.username:${WABA}:15550000000:deleted::${ENTRY_TIME}`);
+  });
+
+  it('keeps a username status Meta does not document, and reports a change without one', () => {
+    const event = eventOf(
+      'phone_number.username',
+      envelope(
+        'business_username_updates',
+        { display_phone_number: '15550000000', username: 'myna.shop', status: 'suspended' },
+        ENTRY_TIME,
+      ),
+    );
+    expect(event.status).toBe('suspended');
+    const { events, issues } = toWebhookEvents(
+      envelope('business_username_updates', { display_phone_number: '15550000000' }, ENTRY_TIME),
+    );
+    expect(events).toEqual([]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.path).toEqual(['entry', 0, 'changes', 0, 'value', 'status']);
+  });
 });
 
 describe('user preference events', () => {

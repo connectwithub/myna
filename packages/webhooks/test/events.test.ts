@@ -22,6 +22,19 @@ const CONTACT = { profile: { name: 'Test User' }, wa_id: USER };
 const AT_ITEM = new Date(Number(ITEM_TIME) * 1000);
 const AT_ENTRY = new Date(ENTRY_TIME * 1000);
 
+/** A `user` as an event carries it: every field present, `undefined` unless given. */
+function identity(key: string, fields: Record<string, string>): Record<string, unknown> {
+  return {
+    key,
+    userId: undefined,
+    parentUserId: undefined,
+    phone: undefined,
+    username: undefined,
+    profileName: undefined,
+    ...fields,
+  };
+}
+
 /** The keys every event has. */
 const BASE_KEYS = [
   'name',
@@ -84,6 +97,10 @@ function messageSample(
       from: USER,
       fromUserId: undefined,
       contact: options.contacts === false ? undefined : CONTACT,
+      user: identity(
+        USER,
+        options.contacts === false ? { phone: USER } : { phone: USER, profileName: 'Test User' },
+      ),
       replyTo: options.replyTo,
       referral: undefined,
       ...derived,
@@ -151,6 +168,8 @@ function statusSample(
       messageId: 'wamid.out1',
       recipientId: USER,
       recipientUserId: undefined,
+      contact: undefined,
+      user: identity(USER, { phone: USER }),
       status,
       callbackData: undefined,
       pricing: undefined,
@@ -319,7 +338,13 @@ const SAMPLES: Readonly<Record<WebhookEventName, Sample>> = {
       type: 'system',
       system: { body: 'User changed number', wa_id: '15550003333', type: 'user_changed_number' },
     },
-    {},
+    {
+      identityChange: {
+        type: 'user_changed_number',
+        previous: { userId: undefined, parentUserId: undefined, phone: USER },
+        current: { userId: undefined, parentUserId: undefined, phone: '15550003333' },
+      },
+    },
     { contacts: false },
   ),
   'message.edit': messageSample(
@@ -500,6 +525,18 @@ const SAMPLES: Readonly<Record<WebhookEventName, Sample>> = {
     },
     { decision: 'APPROVED', requestedName: 'Myna Test' },
   ),
+  'phone_number.username': fieldSample(
+    'phone_number',
+    'business_username_updates',
+    `phone_number.username:${WABA}:${DISPLAY}:approved:myna.test:${ENTRY_TIME}`,
+    {
+      display_phone_number: DISPLAY,
+      username: 'myna.test',
+      status: 'approved',
+      future_field: 'kept',
+    },
+    { username: 'myna.test', status: 'approved', context: undefined },
+  ),
   'change.unknown': fieldSample(
     'change',
     'flows',
@@ -527,13 +564,18 @@ const SAMPLES: Readonly<Record<WebhookEventName, Sample>> = {
       }),
       group: 'user',
       field: 'user_preferences',
-      key: `user.preference:${USER}:marketing_messages:stop:1790000300`,
+      key: 'user.preference:US.13491208655302741918:marketing_messages:stop:1790000300',
       occurredAt: new Date(1790000300 * 1000),
       metadata: true,
       raw: { at: 'update', value: item },
       derived: {
         waId: USER,
         userId: 'US.13491208655302741918',
+        user: identity('US.13491208655302741918', {
+          userId: 'US.13491208655302741918',
+          phone: USER,
+          profileName: 'Test User',
+        }),
         category: 'marketing_messages',
         preference: 'stop',
       },

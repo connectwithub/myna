@@ -191,6 +191,34 @@ describe('deduplication of redeliveries', () => {
     expect(seen).toEqual(['message.text message:wamid.1']);
   });
 
+  it('dispatches a username status change once, and its next status beside it', async () => {
+    const { router, seen } = setup();
+    const username = (status: string, time: number) =>
+      envelope(
+        [
+          {
+            field: 'business_username_updates',
+            value: {
+              display_phone_number: '15550000000',
+              ...(status === 'deleted' ? {} : { username: 'myna.shop' }),
+              status,
+            },
+          },
+        ],
+        time,
+      );
+    await router.handle(post(username('reserved', 1790000100)));
+    await router.handle(post(username('reserved', 1790000100)));
+    await router.handle(post(username('approved', 1790000200)));
+    await router.handle(post(username('deleted', 1790000300)));
+    await router.handle(post(username('deleted', 1790000300)));
+    expect(seen).toEqual([
+      `phone_number.username phone_number.username:${WABA}:15550000000:reserved:myna.shop:1790000100`,
+      `phone_number.username phone_number.username:${WABA}:15550000000:approved:myna.shop:1790000200`,
+      `phone_number.username phone_number.username:${WABA}:15550000000:deleted::1790000300`,
+    ]);
+  });
+
   it('claims each key for dedupeTtlSeconds, 24 hours by default', async () => {
     const ttls: number[] = [];
     const store: DedupeStore = {
@@ -243,6 +271,50 @@ describe('deduplication of redeliveries', () => {
     const { router, seen } = setup({ dedupe: store });
     await router.handle(post(MIXED));
     expect(seen).toEqual(['message.text message:wamid.1']);
+  });
+});
+
+describe('deduplication without the phone number', () => {
+  const USER_ID = 'US.4821093716550274';
+
+  it('drops a message redelivered without its phone number', async () => {
+    const { router, seen } = setup();
+    const withPhone = { ...text('wamid.u1'), from_user_id: USER_ID };
+    const { from: _from, ...withoutPhone } = withPhone;
+    await router.handle(post(envelope([messages({ messages: [withPhone] })])));
+    await router.handle(post(envelope([messages({ messages: [withoutPhone] })])));
+    expect(seen).toEqual(['message.text message:wamid.u1']);
+  });
+
+  it('drops a status redelivered without its recipient_id', async () => {
+    const { router, seen } = setup();
+    const withPhone = { ...status('wamid.out', 'delivered'), recipient_user_id: USER_ID };
+    const { recipient_id: _recipientId, ...withoutPhone } = withPhone;
+    await router.handle(post(envelope([messages({ statuses: [withPhone] })])));
+    await router.handle(post(envelope([messages({ statuses: [withoutPhone] })])));
+    expect(seen).toEqual(['status.delivered status:wamid.out:delivered']);
+  });
+
+  it('drops a preference change redelivered without its wa_id', async () => {
+    const { router, seen } = setup();
+    const item = {
+      user_id: USER_ID,
+      category: 'marketing_messages',
+      value: 'stop',
+      timestamp: 1790000300,
+    };
+    const preferences = (items: ReadonlyArray<unknown>) =>
+      envelope([
+        {
+          field: 'user_preferences',
+          value: { messaging_product: 'whatsapp', metadata: METADATA, user_preferences: items },
+        },
+      ]);
+    await router.handle(post(preferences([{ ...item, wa_id: USER }])));
+    await router.handle(post(preferences([item])));
+    expect(seen).toEqual([
+      `user.preference user.preference:${USER_ID}:marketing_messages:stop:1790000300`,
+    ]);
   });
 });
 

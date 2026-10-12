@@ -13,8 +13,10 @@ const RUNTIME_EXPORTS = [
   'WebhookRouter',
   'WebhookSignatureError',
   'computeSignature',
+  'identifyUser',
   'isTerminalStatus',
   'nextStatus',
+  'sendTargetOf',
   'toFetchHandler',
   'toNodeListener',
   'toWebhookEvents',
@@ -32,9 +34,12 @@ const INTERNAL_NAMES = [
   'BUILDERS',
   'answerHandshake',
   'constantTimeEqual',
+  'contactFor',
+  'identityChangeOf',
   'refusal',
   'reportAdapterError',
   'textHeaders',
+  'userOf',
 ];
 
 /**
@@ -53,11 +58,13 @@ type TypeExports = [
   Webhooks.EventGroup,
   Webhooks.EventSelector,
   Webhooks.HandlerContext,
+  Webhooks.IdentityChange,
   Webhooks.MemoryDedupeStoreOptions,
   Webhooks.MessageEvent,
   Webhooks.MessageEventKind,
   Webhooks.PhoneNumberNameEvent,
   Webhooks.PhoneNumberQualityEvent,
+  Webhooks.PhoneNumberUsernameEvent,
   Webhooks.PlatformErrorEvent,
   Webhooks.SignatureCheck,
   Webhooks.SignatureFailureReason,
@@ -67,6 +74,7 @@ type TypeExports = [
   Webhooks.TemplateQualityEvent,
   Webhooks.TemplateStatusEvent,
   Webhooks.UnknownChangeEvent,
+  Webhooks.UserIdentity,
   Webhooks.UserPreferenceEvent,
   Webhooks.WebhookErrorContext,
   Webhooks.WebhookEvent,
@@ -117,14 +125,14 @@ describe('public API', () => {
     for (const name of INTERNAL_NAMES) expect(published).not.toContain(name);
   });
 
-  it('names every event, 35 of them', () => {
-    expect(WEBHOOK_EVENT_NAMES).toHaveLength(35);
-    expect(new Set(WEBHOOK_EVENT_NAMES).size).toBe(35);
+  it('names every event, 36 of them', () => {
+    expect(WEBHOOK_EVENT_NAMES).toHaveLength(36);
+    expect(new Set(WEBHOOK_EVENT_NAMES).size).toBe(36);
   });
 
   it('exports the listed types', () => {
     expectTypeOf<TypeExports>().toBeArray();
-    expectTypeOf<TypeExports['length']>().toEqualTypeOf<34>();
+    expectTypeOf<TypeExports['length']>().toEqualTypeOf<37>();
     expectTypeOf<SimulatorTypeExports>().toBeArray();
     expectTypeOf<SimulatorTypeExports['length']>().toEqualTypeOf<11>();
   });

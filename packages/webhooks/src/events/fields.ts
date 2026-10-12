@@ -1,5 +1,6 @@
 import type {
   AccountUpdate,
+  BusinessUsernameUpdate,
   PhoneNumberNameUpdate,
   PhoneNumberQualityUpdate,
   TemplateCategoryUpdate,
@@ -10,10 +11,12 @@ import type {
 } from '@mynakit/cloud-api';
 import { type ChangeContext, eventBase, fromUnixSeconds } from './base.js';
 import { classifyWebhookError } from './errors.js';
+import { contactFor, userOf } from './identity.js';
 import {
   accountUpdateKey,
   phoneNumberNameKey,
   phoneNumberQualityKey,
+  phoneNumberUsernameKey,
   templateCategoryKey,
   templateQualityKey,
   templateStatusKey,
@@ -23,6 +26,7 @@ import type {
   AccountUpdateEvent,
   PhoneNumberNameEvent,
   PhoneNumberQualityEvent,
+  PhoneNumberUsernameEvent,
   PlatformErrorEvent,
   TemplateCategoryEvent,
   TemplateQualityEvent,
@@ -171,22 +175,54 @@ export function phoneNumberNameEvent(
 }
 
 /**
+ * The event for a `business_username_updates` change: the business number's
+ * username, its new status, and Meta's `context` (`revoked` when Meta revoked
+ * it). A `deleted` username has no `username`. The number's
+ * `display_phone_number` is on `update`.
+ */
+export function phoneNumberUsernameEvent(
+  update: BusinessUsernameUpdate,
+  change: ChangeContext,
+): PhoneNumberUsernameEvent {
+  const key = phoneNumberUsernameKey(
+    change.wabaId,
+    update.display_phone_number,
+    update.status,
+    update.username,
+    change.time,
+  );
+  const base = eventBase(change, 'phone_number.username', key, fromUnixSeconds(change.time));
+  return {
+    ...base,
+    username: update.username,
+    status: update.status,
+    context: update.context,
+    update,
+  };
+}
+
+/**
  * The event for one item of a `user_preferences` change: who (`waId`, and the
  * business-scoped `userId`; Meta leaves the `wa_id` out when it cannot share the
  * user's phone number), what the preference is about, and `stop` or `resume`.
- * `occurredAt` is the item's own timestamp, or `entry.time` when it has none.
- * Meta's `detail` is on `update`.
+ * `user` is the user, business-scoped user id first, each id the item leaves out
+ * taken from its `value.contacts` entry, matched as for a message. `occurredAt`
+ * is the item's own timestamp, or `entry.time` when it has none. Meta's `detail`
+ * is on `update`.
  */
 export function userPreferenceEvent(
   update: UserPreferencesUpdate['user_preferences'][number],
   change: ChangeContext,
 ): UserPreferenceEvent {
+  const contact = contactFor(change.contacts, update.wa_id, update.user_id);
+  const ids = { userId: update.user_id, parentUserId: update.parent_user_id, phone: update.wa_id };
+  const user = userOf(ids, contact);
   const key = userPreferenceKey(
     update.wa_id,
     update.category,
     update.value,
     update.timestamp,
-    update.user_id,
+    user?.key ?? update.user_id,
   );
   const occurredAt = fromUnixSeconds(update.timestamp) ?? fromUnixSeconds(change.time);
   const base = eventBase(change, 'user.preference', key, occurredAt);
@@ -194,6 +230,7 @@ export function userPreferenceEvent(
     ...base,
     waId: update.wa_id,
     userId: update.user_id,
+    user,
     category: update.category,
     preference: update.value,
     update,

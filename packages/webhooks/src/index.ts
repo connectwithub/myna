@@ -13,6 +13,12 @@ export { toNodeListener } from './adapters/node.js';
 export { MemoryDedupeStore } from './dedupe/memory.js';
 export type { DedupeStore, MemoryDedupeStoreOptions } from './dedupe/store.js';
 export { WEBHOOK_DEFAULTS } from './defaults.js';
+export {
+  type IdentityChange,
+  identifyUser,
+  sendTargetOf,
+  type UserIdentity,
+} from './events/identity.js';
 export { WEBHOOK_EVENT_NAMES } from './events/names.js';
 export { toWebhookEvents } from './events/split.js';
 export type {
@@ -26,6 +32,7 @@ export type {
   MessageEventKind,
   PhoneNumberNameEvent,
   PhoneNumberQualityEvent,
+  PhoneNumberUsernameEvent,
   PlatformErrorEvent,
   StatusEvent,
   StatusEventKind,

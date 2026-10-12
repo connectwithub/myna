@@ -41,21 +41,29 @@ type TimeInput = Date | number | string;
  *
  * @inline
  */
-interface MessageInput {
+interface BaseMessageInput {
   /** The message id. Default: the next `wamid.` id of this simulator. */
   id?: string | undefined;
   /**
-   * The sender, digits only, or `null` for the username form: a sender whose
-   * phone number Meta leaves out, so the message carries `from_user_id` and the
-   * contact `user_id` instead of the number. Default: the simulator's `user`.
+   * The sender, digits only, or `null` for a sender whose phone number Meta
+   * leaves out (a user with a username), named by `from_user_id` and the
+   * contact's `user_id` alone. Default: the simulator's `user`.
    */
   from?: string | null | undefined;
   /**
    * The sender's business-scoped user id, sent as `from_user_id` and as the
-   * contact's `user_id`. Default: none, or a sample id derived from the
-   * simulator's `user` when `from` is `null`.
+   * contact's `user_id`, or `null` for none: the phone-number-only shape Meta
+   * sent before business-scoped user ids. Default: a sample id derived from the
+   * sender's phone number (the simulator's `user` when `from` is `null`), so
+   * each number has its own.
    */
-  fromUserId?: string | undefined;
+  fromUserId?: string | null | undefined;
+  /**
+   * The sender's parent business-scoped user id, sent as `from_parent_user_id`
+   * and as the contact's `parent_user_id`, as for a business with parent ids
+   * enabled. Default: none.
+   */
+  parentUserId?: string | undefined;
   /** The sender's profile name. Default: the simulator's `profileName`. */
   profileName?: string | undefined;
   /** When the message was sent. Default: `now()`. */
@@ -66,6 +74,17 @@ interface MessageInput {
   referral?: true | Partial<Referral> | undefined;
   /** Mark the message as forwarded (`context.forwarded`). */
   forwarded?: boolean | undefined;
+}
+
+/**
+ * Fields of a message builder that lists the sender in `contacts`: every one
+ * but `message.system`.
+ *
+ * @inline
+ */
+interface MessageInput extends BaseMessageInput {
+  /** The sender's username, sent as the contact's `profile.username`. Default: none. */
+  username?: string | undefined;
 }
 
 /**
@@ -98,7 +117,9 @@ interface ErrorInput {
 }
 
 /**
- * Fields every status builder accepts.
+ * Fields every status builder accepts. `sent`, `delivered` and `read` list the
+ * recipient in `contacts` with the simulator's `profileName`, as Meta does;
+ * the other statuses carry no contacts.
  *
  * @inline
  */
@@ -106,17 +127,26 @@ interface StatusInput {
   /** Id of the outbound message. Default: the next `wamid.` id of this simulator. */
   messageId?: string | undefined;
   /**
-   * The recipient, digits only, or `null` for the username form: a recipient
-   * whose phone number Meta leaves out, so the status carries
-   * `recipient_user_id` instead. Default: the simulator's `user`.
+   * The recipient, digits only, or `null` for a recipient whose phone number
+   * Meta leaves out (a message sent to a business-scoped user id), named by
+   * `recipient_user_id` alone. Default: the simulator's `user`.
    */
   recipientId?: string | null | undefined;
   /**
-   * The recipient's business-scoped user id, sent as `recipient_user_id`.
-   * Default: none, or a sample id derived from the simulator's `user` when
-   * `recipientId` is `null`.
+   * The recipient's business-scoped user id, sent as `recipient_user_id` and
+   * as the contact's `user_id`, or `null` for none: the phone-number-only
+   * shape Meta sent before business-scoped user ids. Default: a sample id
+   * derived from the recipient's phone number (the simulator's `user` when
+   * `recipientId` is `null`), except on a `failed` status of a message sent to
+   * a phone number, which Meta sends without one.
    */
-  recipientUserId?: string | undefined;
+  recipientUserId?: string | null | undefined;
+  /**
+   * The recipient's parent business-scoped user id, sent as
+   * `recipient_parent_user_id` and as the contact's `parent_user_id`, as for a
+   * business with parent ids enabled. Default: none.
+   */
+  parentUserId?: string | undefined;
   /** `biz_opaque_callback_data`. Absent by default. */
   callbackData?: string | undefined;
   /** Pricing to report, or `null` for none. Default: service pricing on `sent` and `delivered`. */
@@ -125,6 +155,19 @@ interface StatusInput {
   conversation?: Conversation | undefined;
   /** When the status changed. Default: `now()`. */
   timestamp?: TimeInput | undefined;
+}
+
+/**
+ * Fields of a `delivered` or `read` status builder.
+ *
+ * @inline
+ */
+interface SeenStatusInput extends StatusInput {
+  /**
+   * The recipient's username, sent as the contact's `profile.username`. Meta
+   * leaves it out of `sent` statuses. Default: none.
+   */
+  username?: string | undefined;
 }
 
 /**
@@ -247,9 +290,23 @@ export interface BuildInput {
     /** The `order` object, in Meta's wire format. */
     order?: Readonly<Record<string, unknown>> | undefined;
   };
-  /** A system message, such as a number change. */
-  'message.system': MessageInput & {
-    /** The `system` object, in Meta's wire format. */
+  /**
+   * A system message: by default, the sender changed their phone number. It
+   * lists no contacts.
+   */
+  'message.system': BaseMessageInput & {
+    /**
+     * The identity change to report. `user_changed_number` (default) moves the
+     * sender to a new phone number, sent as `wa_id`. `user_changed_user_id`
+     * reports only the new business-scoped user id, as Meta does when it
+     * cannot share the new number; it has a `wa_id` only when `from` is a phone
+     * number. Both give the sender a new sample `user_id` with the old one in
+     * `previous_user_id` (none when `fromUserId` is `null`), and a new
+     * `parent_user_id` with the old one in `previous_parent_user_id` when
+     * `parentUserId` is given.
+     */
+    systemType?: 'user_changed_number' | 'user_changed_user_id' | undefined;
+    /** The `system` object, in Meta's wire format, sent as given instead of `systemType`'s. */
     system?: Readonly<Record<string, unknown>> | undefined;
   };
   /** An edit of an earlier message. */
@@ -280,9 +337,9 @@ export interface BuildInput {
   /** A `sent` status. */
   'status.sent': StatusInput;
   /** A `delivered` status. */
-  'status.delivered': StatusInput;
+  'status.delivered': SeenStatusInput;
   /** A `read` status. */
-  'status.read': StatusInput;
+  'status.read': SeenStatusInput;
   /** A `played` status. */
   'status.played': StatusInput;
   /** A `failed` status, with one error. */
@@ -345,6 +402,15 @@ export interface BuildInput {
     /** Why a name was rejected. */
     rejectionReason?: string | undefined;
   };
+  /** A business username status change. */
+  'phone_number.username': FieldInput & {
+    /** The username. Default `myna.test`. Left out when `status` is `deleted`, as Meta does. */
+    username?: string | undefined;
+    /** `approved` (default), `reserved` or `deleted`. */
+    status?: string | undefined;
+    /** Why, e.g. `revoked` when Meta revoked the username. Default: none. */
+    context?: string | undefined;
+  };
   /** A change of a field Myna does not type. */
   'change.unknown': FieldInput & {
     /** The field. */
@@ -355,17 +421,24 @@ export interface BuildInput {
   /** A marketing preference change. */
   'user.preference': {
     /**
-     * The user, digits only, or `null` for the username form: a user whose phone
-     * number Meta leaves out, named by `user_id` only. Default: the simulator's
-     * `user`.
+     * The user, digits only, or `null` for a user whose phone number Meta
+     * leaves out, named by `user_id` alone. Default: the simulator's `user`.
      */
     waId?: string | null | undefined;
     /**
      * The user's business-scoped user id, sent as `user_id` on the item and the
-     * contact. Default: none, or a sample id derived from the simulator's `user`
-     * when `waId` is `null`.
+     * contact, or `null` for none: the phone-number-only shape Meta sent before
+     * business-scoped user ids. Default: a sample id derived from the user's
+     * phone number (the simulator's `user` when `waId` is `null`).
      */
-    userId?: string | undefined;
+    userId?: string | null | undefined;
+    /**
+     * The user's parent business-scoped user id, sent as `parent_user_id` on
+     * the item and the contact. Default: none.
+     */
+    parentUserId?: string | undefined;
+    /** The user's username, sent as the contact's `profile.username`. Default: none. */
+    username?: string | undefined;
     /** What the preference is about. Default `marketing_messages`. */
     category?: string | undefined;
     /** `stop` (default) or `resume`. */

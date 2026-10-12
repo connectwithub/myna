@@ -115,8 +115,67 @@ export function messagesValue(
  * digits derived from the number, so one user has the same id in every payload.
  */
 export function sampleUserId(phone: string): string {
-  const hex = createHash('sha256').update(`user:${phone}`).digest('hex').slice(0, 16);
-  return `US.${BigInt(`0x${hex}`).toString().padStart(20, '0')}`;
+  return `US.${digits(`user:${phone}`)}`;
+}
+
+/**
+ * A sample parent business-scoped user id derived from `seed`: `US.ENT.` and
+ * 20 digits.
+ */
+export function sampleParentUserId(seed: string): string {
+  return `US.ENT.${digits(`parent:${seed}`)}`;
+}
+
+/** 20 decimal digits derived from `seed`. */
+function digits(seed: string): string {
+  const hex = createHash('sha256').update(seed).digest('hex').slice(0, 16);
+  return BigInt(`0x${hex}`).toString().padStart(20, '0');
+}
+
+/**
+ * A user's ids as a payload names them: the phone number, the business-scoped
+ * user id and the parent one, each `undefined` when left out.
+ */
+export interface UserIds {
+  readonly phone: string | undefined;
+  readonly userId: string | undefined;
+  readonly parentUserId: string | undefined;
+}
+
+/**
+ * The ids of a user from builder inputs: `phone` (`null` to leave the number
+ * out), `userId` (`null` to leave the business-scoped user id out) and
+ * `parentUserId`. The user id defaults to the sample one of the phone number
+ * the payload names, or of the simulator's `user` when it names none. With
+ * `phoneOnly`, a user named by phone number gets no default user id.
+ *
+ * @throws {MynaError} when both `phone` and `userId` are `null`: Meta always
+ *   names the user by one of them.
+ */
+export function userIds(
+  context: BuildContext,
+  input: {
+    readonly phone: string | null | undefined;
+    readonly userId: string | null | undefined;
+    readonly parentUserId: string | undefined;
+  },
+  phoneOnly = false,
+): UserIds {
+  const number = input.phone ?? context.user;
+  const phone = input.phone === null ? undefined : number;
+  const sample = phoneOnly && phone !== undefined ? undefined : sampleUserId(number);
+  const ids = {
+    phone,
+    userId: input.userId === null ? undefined : (input.userId ?? sample),
+    parentUserId: input.parentUserId,
+  };
+  if (ids.phone === undefined && ids.userId === undefined) {
+    throw new MynaError(
+      'A user needs a phone number or a business-scoped user id; both cannot be null',
+      { retryable: false },
+    );
+  }
+  return ids;
 }
 
 /** A stable, opaque base64url string derived from `seed`, `length` characters long. */

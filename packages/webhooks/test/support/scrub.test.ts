@@ -435,6 +435,90 @@ describe('scrub', () => {
     expect(WebhookPayloadSchema.parse(out)).toEqual(out);
   });
 
+  it('removes the previous and new user ids of an identity change, keeping one placeholder per id', () => {
+    const before = 'GB.7731904456120938';
+    const after = 'GB.9902118835640021';
+    const parentBefore = 'GB.ENT.5512098873410';
+    const parentAfter = 'GB.ENT.6620019938452';
+    const message = {
+      from_user_id: before,
+      from_parent_user_id: parentBefore,
+      id: WAMID_IN,
+      timestamp: '1790000000',
+      type: 'system',
+      system: {
+        body: `User changed from ${before} to ${after}`,
+        user_id: after,
+        previous_user_id: before,
+        parent_user_id: parentAfter,
+        previous_parent_user_id: parentBefore,
+        type: 'user_changed_user_id',
+      },
+    };
+    const payload = {
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          id: WABA,
+          changes: [
+            {
+              field: 'messages',
+              value: {
+                messaging_product: 'whatsapp',
+                metadata: { display_phone_number: DISPLAY, phone_number_id: PHONE_NUMBER_ID },
+                messages: [message],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const out = scrub(payload);
+    const text = JSON.stringify(out);
+    for (const secret of [before, after, parentBefore, parentAfter]) {
+      expect(text).not.toContain(secret);
+    }
+    const scrubbed = out.entry[0]?.changes[0]?.value.messages[0];
+    expect(scrubbed?.system.previous_user_id).toBe(scrubbed?.from_user_id);
+    expect(scrubbed?.system.previous_parent_user_id).toBe(scrubbed?.from_parent_user_id);
+    expect(scrubbed?.system.user_id).toMatch(/^scrubbed-\d+$/);
+    expect(scrubbed?.system.user_id).not.toBe(scrubbed?.system.previous_user_id);
+    expect(scrubbed?.system.type).toBe('user_changed_user_id');
+    expect(WebhookPayloadSchema.parse(out)).toEqual(out);
+  });
+
+  it('removes the business’s own username, keeping its status and context', () => {
+    const payload = {
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          id: WABA,
+          time: 1790000000,
+          changes: [
+            {
+              field: 'business_username_updates',
+              value: {
+                display_phone_number: DISPLAY,
+                username: 'alicesflowers',
+                status: 'approved',
+                context: 'revoked',
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const out = scrub(payload);
+    expect(JSON.stringify(out)).not.toContain('alicesflowers');
+    expect(out.entry[0]?.changes[0]?.value).toEqual({
+      display_phone_number: PLACEHOLDERS.displayPhoneNumber,
+      username: PLACEHOLDERS.token(1),
+      status: 'approved',
+      context: 'revoked',
+    });
+    expect(WebhookPayloadSchema.parse(out)).toEqual(out);
+  });
+
   it('replaces the given secrets wherever they appear', () => {
     const out = scrub(
       { note: `phone ${PHONE_NUMBER_ID} on account ${WABA}, recipient +447700900999` },

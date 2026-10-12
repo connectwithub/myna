@@ -399,15 +399,36 @@ const SCENARIOS: Readonly<Record<string, (run: Run) => Promise<void>>> = {
     expect(run.output).toContain(`saved image/png ${PNG.byteLength}`);
   },
 
-  usernames: async (run) => {
-    expect(run.output).toEqual(['US.4821093716550274 says Hi']);
+  identity: async (run) => {
+    const router = first(run.routers);
+    const deliver = async (payload: WebhookPayload) =>
+      expect((await run.sim.deliver(router, payload)).status).toBe(200);
 
-    const result = await run.sim.deliver(
-      first(run.routers),
-      run.sim.build('message.text', { body: 'Hello' }),
+    // A sender with a phone number is stored under their business-scoped user id,
+    // and answered at the number.
+    await deliver(run.sim.build('message.text', { body: 'Hi' }));
+    const [, key, phone] = first(run.output).split(' ');
+    expect(key).toMatch(/^US\.\d{20}$/);
+    expect(phone).toBe(USER);
+    expect(first(run.graph.accepted).payload).toMatchObject({ to: USER });
+
+    // A sender whose number Meta leaves out is answered at their user id.
+    await deliver(
+      run.sim.build('message.text', { from: null, fromUserId: 'US.4821093716550274', body: 'Hi' }),
     );
-    expect(result.status).toBe(200);
-    expect(run.output).toContain(`${USER} says Hello`);
+    expect(run.output).toContain('customer US.4821093716550274 no phone number');
+    const answered = run.graph.accepted.at(-1)?.payload;
+    expect(answered).toMatchObject({ recipient: 'US.4821093716550274' });
+    expect(answered).not.toHaveProperty('to');
+
+    // A number change moves the record from the old id to the new one.
+    await deliver(run.sim.build('message.system'));
+    const moved = lines(run, 'moved ').map((line) => line.split(' '));
+    expect(moved).toHaveLength(1);
+    const [, before, , after] = first(moved);
+    expect(before).toBe(key);
+    expect(after).toMatch(/^US\.\d{20}$/);
+    expect(after).not.toBe(key);
   },
 
   deduplication: async (run) => {

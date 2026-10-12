@@ -13,7 +13,7 @@ export interface ChangeContext {
   readonly phoneNumberId: string | undefined;
   /** `value.metadata.display_phone_number`, on the fields that carry metadata. */
   readonly displayPhoneNumber: string | undefined;
-  /** The valid entries of `value.contacts`, for matching a message to its sender. */
+  /** The valid entries of `value.contacts`, for matching an item to its user. */
   readonly contacts: ReadonlyArray<InboundContact>;
 }
 

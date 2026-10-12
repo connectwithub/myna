@@ -1,4 +1,8 @@
-import type { PhoneNumberNameUpdate, PhoneNumberQualityUpdate } from '@mynakit/cloud-api';
+import type {
+  BusinessUsernameUpdate,
+  PhoneNumberNameUpdate,
+  PhoneNumberQualityUpdate,
+} from '@mynakit/cloud-api';
 import type { BuildInput } from '../types.js';
 import { type Builders, envelope, numericTime } from './context.js';
 
@@ -34,5 +38,20 @@ export const phoneNumberBuilders: Builders<PhoneNumberName> = {
       rejection_reason: input.rejectionReason ?? null,
     };
     return envelope(context, 'phone_number_name_update', update, numericTime(input.time, context));
+  },
+
+  /**
+   * An approved username by default. A `deleted` one carries no `username`, and
+   * `context` is sent only when given.
+   */
+  'phone_number.username': (context, input) => {
+    const status = input.status ?? 'approved';
+    const update: BusinessUsernameUpdate = {
+      display_phone_number: context.displayPhoneNumber,
+      ...(status === 'deleted' ? {} : { username: input.username ?? 'myna.test' }),
+      status,
+      ...(input.context === undefined ? {} : { context: input.context }),
+    };
+    return envelope(context, 'business_username_updates', update, numericTime(input.time, context));
   },
 };

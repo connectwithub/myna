@@ -7,12 +7,14 @@ import {
   WebhookPayloadSchema,
 } from '@mynakit/cloud-api';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { UserIdentity } from '../src/events/identity.js';
 import { WEBHOOK_EVENT_NAMES } from '../src/events/names.js';
 import { toWebhookEvents } from '../src/events/split.js';
 import type { WebhookEvent, WebhookEventName } from '../src/events/types.js';
 import type { WebhookRouter } from '../src/router/router.js';
 import type { WebhookRequest, WebhookResponse } from '../src/router/types.js';
 import { computeSignature, verifySignature } from '../src/signature.js';
+import { sampleUserId } from '../src/simulator/builders/context.js';
 import { deliveryProblem, isLoopbackHostname } from '../src/simulator/deliver.js';
 import { WebhookSimulator } from '../src/simulator/simulator.js';
 import type { BuildInput, SimulatorOptions } from '../src/simulator/types.js';
@@ -70,6 +72,12 @@ function changeValue(payload: WebhookPayload): Record<string, unknown> {
   return payload.entry[0]?.changes[0]?.value as Record<string, unknown>;
 }
 
+/** The `user` of a payload's first event, for the events that name one. */
+function firstUser(payload: WebhookPayload): UserIdentity | undefined {
+  const [event] = toWebhookEvents(payload).events;
+  return event !== undefined && 'user' in event ? event.user : undefined;
+}
+
 const MESSAGE_NAMES = WEBHOOK_EVENT_NAMES.filter((name) => name.startsWith('message.'));
 const STATUS_NAMES = WEBHOOK_EVENT_NAMES.filter((name) => name.startsWith('status.'));
 
@@ -86,7 +94,7 @@ describe('WebhookSimulator', () => {
 
 describe('WebhookSimulator.build', () => {
   it('has a builder for every event name', () => {
-    expect(WEBHOOK_EVENT_NAMES).toHaveLength(35);
+    expect(WEBHOOK_EVENT_NAMES).toHaveLength(36);
     for (const name of WEBHOOK_EVENT_NAMES) expect(() => simulator().build(name)).not.toThrow();
   });
 
@@ -165,7 +173,13 @@ describe('WebhookSimulator.build', () => {
 
   it('lists the sender with a profile name in contacts, except for system messages', () => {
     const text = changeValue(simulator().build('message.text'));
-    expect(text.contacts).toEqual([{ profile: { name: 'Test User' }, wa_id: '15550001111' }]);
+    expect(text.contacts).toEqual([
+      {
+        profile: { name: 'Test User' },
+        wa_id: '15550001111',
+        user_id: sampleUserId('15550001111'),
+      },
+    ]);
     expect(changeValue(simulator().build('message.system')).contacts).toBeUndefined();
   });
 
@@ -308,12 +322,17 @@ describe('build inputs', () => {
     expect(message).toMatchObject({
       id: 'wamid.given',
       from: '447700900123',
+      from_user_id: sampleUserId('447700900123'),
       timestamp: '1700000000',
       context: { from: '15550000000', id: 'wamid.earlier', forwarded: true },
     });
     if (name !== 'message.system') {
       expect(changeValue(payload).contacts).toEqual([
-        { profile: { name: 'Ana' }, wa_id: '447700900123' },
+        {
+          profile: { name: 'Ana' },
+          wa_id: '447700900123',
+          user_id: sampleUserId('447700900123'),
+        },
       ]);
     }
   });
@@ -342,6 +361,8 @@ describe('build inputs', () => {
       biz_opaque_callback_data: 'order-17',
       timestamp: '1700000001',
     });
+    if (name === 'status.failed') expect(status).not.toHaveProperty('recipient_user_id');
+    else expect(status.recipient_user_id).toBe(sampleUserId('447700900123'));
   });
 
   const cases: ReadonlyArray<
@@ -491,6 +512,11 @@ describe('build inputs', () => {
       },
     ],
     [
+      'phone_number.username',
+      { username: 'shop.one', status: 'approved', context: 'revoked' },
+      { username: 'shop.one', status: 'approved', context: 'revoked' },
+    ],
+    [
       'change.unknown',
       { field: 'security', value: { event: 'PIN_CHANGED' } },
       { event: 'PIN_CHANGED' },
@@ -530,10 +556,26 @@ describe('build inputs', () => {
       'account.update',
       'phone_number.quality',
       'phone_number.name',
+      'phone_number.username',
       'change.unknown',
     ] as const) {
       expect(simulator().build(name, { time: 1_700_000_003 }).entry[0]?.time).toBe(1_700_000_003);
     }
+  });
+
+  it('sends an approved username by default, and a deleted one without a username', () => {
+    const approved = changeValue(simulator().build('phone_number.username'));
+    expect(approved).toEqual({
+      display_phone_number: expect.any(String),
+      username: 'myna.test',
+      status: 'approved',
+    });
+    const deleted = changeValue(
+      simulator().build('phone_number.username', { status: 'deleted', username: 'shop.one' }),
+    );
+    expect(deleted).not.toHaveProperty('username');
+    expect(deleted).toMatchObject({ status: 'deleted' });
+    expect(deleted).not.toHaveProperty('context');
   });
 
   it('sends a removed reaction without an emoji', () => {
@@ -629,6 +671,342 @@ describe('the username form', () => {
     expect(new Set(ids).size).toBe(1);
     const other = itemOf(simulator({ user: '15550002222' }).build('message.text', { from: null }));
     expect(other.from_user_id).not.toBe(ids[0]);
+  });
+});
+
+describe('business-scoped user ids', () => {
+  const ANA = '447700900123';
+  const BEN = '447700900456';
+  const PARENT = 'US.ENT.31';
+  const SEEN = ['status.sent', 'status.delivered', 'status.read'] as const;
+  const UNLISTED = ['status.played', 'status.failed', 'status.deleted', 'status.unknown'] as const;
+
+  it('sends a sample user id next to every phone number, derived from that number', () => {
+    const sim = simulator();
+    const message = sim.build('message.text', { from: ANA });
+    expect(itemOf(message)).toMatchObject({ from: ANA, from_user_id: sampleUserId(ANA) });
+    expect(changeValue(message).contacts).toEqual([
+      { profile: { name: 'Test User' }, wa_id: ANA, user_id: sampleUserId(ANA) },
+    ]);
+
+    const status = sim.build('status.delivered', { recipientId: BEN });
+    expect(itemOf(status)).toMatchObject({
+      recipient_id: BEN,
+      recipient_user_id: sampleUserId(BEN),
+    });
+    expect(changeValue(status).contacts).toEqual([
+      { profile: { name: 'Test User' }, wa_id: BEN, user_id: sampleUserId(BEN) },
+    ]);
+
+    const preference = sim.build('user.preference', { waId: ANA });
+    expect(itemOf(preference)).toMatchObject({ wa_id: ANA, user_id: sampleUserId(ANA) });
+    expect(changeValue(preference).contacts).toEqual([{ wa_id: ANA, user_id: sampleUserId(ANA) }]);
+
+    expect(sampleUserId(ANA)).not.toBe(sampleUserId(BEN));
+    expect(sampleUserId(ANA)).toMatch(/^US\.\d{20}$/);
+  });
+
+  it('names the default user by its own sample id in messages, statuses and preferences', () => {
+    const sim = simulator({ user: BEN });
+    expect(itemOf(sim.build('message.text')).from_user_id).toBe(sampleUserId(BEN));
+    expect(itemOf(sim.build('status.read')).recipient_user_id).toBe(sampleUserId(BEN));
+    expect(itemOf(sim.build('user.preference')).user_id).toBe(sampleUserId(BEN));
+  });
+
+  it.each(MESSAGE_NAMES)('builds %s phone-number-only for fromUserId: null', (name) => {
+    const payload = simulator().build(name, { from: ANA, fromUserId: null });
+    const message = itemOf(payload);
+    expect(message.from).toBe(ANA);
+    expect(message).not.toHaveProperty('from_user_id');
+    if (name !== 'message.system') {
+      expect(changeValue(payload).contacts).toEqual([
+        { profile: { name: 'Test User' }, wa_id: ANA },
+      ]);
+    }
+    expect(WebhookPayloadSchema.parse(payload)).toEqual(payload);
+    const [event] = toWebhookEvents(payload).events;
+    expect(event).toMatchObject({ name, user: { key: ANA, phone: ANA, userId: undefined } });
+  });
+
+  it.each(STATUS_NAMES)('builds %s phone-number-only for recipientUserId: null', (name) => {
+    const payload = simulator().build(name, { recipientId: ANA, recipientUserId: null });
+    expect(itemOf(payload).recipient_id).toBe(ANA);
+    expect(itemOf(payload)).not.toHaveProperty('recipient_user_id');
+    for (const contact of (changeValue(payload).contacts as unknown[] | undefined) ?? []) {
+      expect(contact).toEqual({ profile: { name: 'Test User' }, wa_id: ANA });
+    }
+    expect(WebhookPayloadSchema.parse(payload)).toEqual(payload);
+    const [event] = toWebhookEvents(payload).events;
+    expect(event).toMatchObject({ name, user: { key: ANA, phone: ANA, userId: undefined } });
+  });
+
+  it('builds a preference change phone-number-only for userId: null', () => {
+    const payload = simulator().build('user.preference', { waId: ANA, userId: null });
+    expect(itemOf(payload).wa_id).toBe(ANA);
+    expect(itemOf(payload)).not.toHaveProperty('user_id');
+    expect(changeValue(payload).contacts).toEqual([{ wa_id: ANA }]);
+    const [event] = toWebhookEvents(payload).events;
+    expect(event).toMatchObject({ key: expect.stringContaining(`:${ANA}:`), user: { key: ANA } });
+  });
+
+  it('refuses a user named by neither a phone number nor a user id', () => {
+    const sim = simulator();
+    expect(() => sim.build('message.text', { from: null, fromUserId: null })).toThrow(
+      /phone number or a business-scoped user id/,
+    );
+    expect(() => sim.build('status.read', { recipientId: null, recipientUserId: null })).toThrow(
+      /phone number or a business-scoped user id/,
+    );
+    expect(() => sim.build('user.preference', { waId: null, userId: null })).toThrow(
+      /phone number or a business-scoped user id/,
+    );
+  });
+
+  it('lists the recipient in contacts on sent, delivered and read only', () => {
+    for (const name of SEEN) {
+      const payload = simulator().build(name, { recipientId: ANA });
+      expect(changeValue(payload).contacts).toEqual([
+        { profile: { name: 'Test User' }, wa_id: ANA, user_id: sampleUserId(ANA) },
+      ]);
+      const [event] = toWebhookEvents(payload).events;
+      expect(event).toMatchObject({
+        contact: { wa_id: ANA, user_id: sampleUserId(ANA) },
+        user: { key: sampleUserId(ANA), userId: sampleUserId(ANA), phone: ANA },
+      });
+    }
+    for (const name of UNLISTED) {
+      expect(changeValue(simulator().build(name))).not.toHaveProperty('contacts');
+    }
+  });
+
+  it('leaves the user id out of a failed status of a message sent to a phone number', () => {
+    const phone = itemOf(simulator().build('status.failed', { recipientId: ANA }));
+    expect(phone.recipient_id).toBe(ANA);
+    expect(phone).not.toHaveProperty('recipient_user_id');
+
+    const bsuid = itemOf(simulator().build('status.failed', { recipientId: null }));
+    expect(bsuid).not.toHaveProperty('recipient_id');
+    expect(bsuid.recipient_user_id).toBe(sampleUserId('15550001111'));
+
+    const given = itemOf(
+      simulator().build('status.failed', { recipientId: ANA, recipientUserId: 'US.77' }),
+    );
+    expect(given).toMatchObject({ recipient_id: ANA, recipient_user_id: 'US.77' });
+  });
+
+  it('sends a username and a parent id everywhere Meta does', () => {
+    const sim = simulator();
+    const message = sim.build('message.image', {
+      from: null,
+      username: 'ana.k',
+      parentUserId: PARENT,
+    });
+    expect(itemOf(message)).toMatchObject({
+      from_user_id: sampleUserId('15550001111'),
+      from_parent_user_id: PARENT,
+    });
+    expect(changeValue(message).contacts).toEqual([
+      {
+        profile: { name: 'Test User', username: 'ana.k' },
+        user_id: sampleUserId('15550001111'),
+        parent_user_id: PARENT,
+      },
+    ]);
+    expect(firstUser(message)).toEqual({
+      key: sampleUserId('15550001111'),
+      userId: sampleUserId('15550001111'),
+      parentUserId: PARENT,
+      phone: undefined,
+      username: 'ana.k',
+      profileName: 'Test User',
+    });
+
+    for (const name of ['status.delivered', 'status.read'] as const) {
+      const status = sim.build(name, { recipientId: ANA, username: 'ana.k', parentUserId: PARENT });
+      expect(itemOf(status)).toMatchObject({
+        recipient_id: ANA,
+        recipient_user_id: sampleUserId(ANA),
+        recipient_parent_user_id: PARENT,
+      });
+      expect(changeValue(status).contacts).toEqual([
+        {
+          profile: { name: 'Test User', username: 'ana.k' },
+          wa_id: ANA,
+          user_id: sampleUserId(ANA),
+          parent_user_id: PARENT,
+        },
+      ]);
+      expect(firstUser(status)).toMatchObject({
+        key: sampleUserId(ANA),
+        parentUserId: PARENT,
+        username: 'ana.k',
+      });
+    }
+
+    const sent = sim.build('status.sent', { parentUserId: PARENT });
+    expect(changeValue(sent).contacts).toEqual([
+      expect.objectContaining({ profile: { name: 'Test User' }, parent_user_id: PARENT }),
+    ]);
+    const failed = sim.build('status.failed', { recipientId: null, parentUserId: PARENT });
+    expect(itemOf(failed).recipient_parent_user_id).toBe(PARENT);
+
+    const preference = sim.build('user.preference', { username: 'ana.k', parentUserId: PARENT });
+    expect(itemOf(preference)).toMatchObject({ parent_user_id: PARENT });
+    expect(changeValue(preference).contacts).toEqual([
+      {
+        profile: { username: 'ana.k' },
+        wa_id: '15550001111',
+        user_id: sampleUserId('15550001111'),
+        parent_user_id: PARENT,
+      },
+    ]);
+    expect(firstUser(preference)).toMatchObject({
+      parentUserId: PARENT,
+      username: 'ana.k',
+    });
+  });
+
+  it('reports a number change with the new and previous user ids', () => {
+    const payload = simulator().build('message.system', { from: ANA, profileName: 'Ana' });
+    const message = itemOf(payload);
+    const system = message.system as Record<string, unknown>;
+    expect(system).toEqual({
+      body: `User Ana changed from ${ANA} to 15550003333`,
+      wa_id: '15550003333',
+      user_id: sampleUserId('15550003333'),
+      previous_user_id: sampleUserId(ANA),
+      type: 'user_changed_number',
+    });
+    expect(message.from_user_id).toBe(system.previous_user_id);
+    const [event] = toWebhookEvents(payload).events;
+    expect(event).toMatchObject({
+      identityChange: {
+        type: 'user_changed_number',
+        previous: { userId: sampleUserId(ANA), phone: ANA, parentUserId: undefined },
+        current: { userId: sampleUserId('15550003333'), phone: '15550003333' },
+      },
+    });
+  });
+
+  it('adds the new and previous parent ids to a number change for parentUserId', () => {
+    const system = itemOf(simulator().build('message.system', { parentUserId: PARENT }))
+      .system as Record<string, unknown>;
+    expect(system.previous_parent_user_id).toBe(PARENT);
+    expect(system.parent_user_id).toMatch(/^US\.ENT\.\d{20}$/);
+    expect(system.parent_user_id).not.toBe(PARENT);
+    expect(Object.keys(system)).toEqual([
+      'body',
+      'wa_id',
+      'user_id',
+      'previous_user_id',
+      'parent_user_id',
+      'previous_parent_user_id',
+      'type',
+    ]);
+  });
+
+  it('keeps the number change of before user ids for fromUserId: null', () => {
+    const system = itemOf(simulator().build('message.system', { fromUserId: null })).system;
+    expect(system).toEqual({
+      body: 'User Test User changed from 15550001111 to 15550003333',
+      wa_id: '15550003333',
+      type: 'user_changed_number',
+    });
+  });
+
+  it('reports a user id change without a phone number for systemType user_changed_user_id', () => {
+    const payload = simulator().build('message.system', {
+      from: null,
+      systemType: 'user_changed_user_id',
+      parentUserId: PARENT,
+    });
+    const message = itemOf(payload);
+    const system = message.system as Record<string, unknown>;
+    const previous = sampleUserId('15550001111');
+    expect(system).toEqual({
+      body: `User changed from ${previous} to ${String(system.user_id)}`,
+      user_id: expect.stringMatching(/^US\.\d{20}$/),
+      previous_user_id: previous,
+      parent_user_id: expect.stringMatching(/^US\.ENT\.\d{20}$/),
+      previous_parent_user_id: PARENT,
+      type: 'user_changed_user_id',
+    });
+    expect(system.user_id).not.toBe(previous);
+    expect(message).not.toHaveProperty('from');
+    expect(message).toMatchObject({ from_user_id: previous, from_parent_user_id: PARENT });
+    expect(WebhookPayloadSchema.parse(payload)).toEqual(payload);
+    const [event] = toWebhookEvents(payload).events;
+    expect(event).toMatchObject({
+      name: 'message.system',
+      identityChange: {
+        type: 'user_changed_user_id',
+        previous: { userId: previous, parentUserId: PARENT, phone: undefined },
+        current: { userId: system.user_id, parentUserId: system.parent_user_id, phone: undefined },
+      },
+    });
+  });
+
+  it('never gives a user id change a wa_id, even when the sender has a phone number', () => {
+    const system = itemOf(
+      simulator().build('message.system', { from: ANA, systemType: 'user_changed_user_id' }),
+    ).system as Record<string, unknown>;
+    expect(system).not.toHaveProperty('wa_id');
+    expect(system).toMatchObject({
+      user_id: sampleUserId('15550003333'),
+      previous_user_id: sampleUserId(ANA),
+    });
+  });
+
+  it('derives deterministic new ids that always differ from the previous ones', () => {
+    const build = () =>
+      itemOf(
+        simulator().build('message.system', {
+          fromUserId: sampleUserId('15550003333'),
+          parentUserId: PARENT,
+          systemType: 'user_changed_user_id',
+        }),
+      ).system as Record<string, unknown>;
+    const system = build();
+    expect(system.previous_user_id).toBe(sampleUserId('15550003333'));
+    expect(system.user_id).not.toBe(system.previous_user_id);
+    expect(system.user_id).toMatch(/^US\.\d{20}$/);
+    expect(build()).toEqual(system);
+    const moved = itemOf(simulator().build('message.system', { from: '15550003333' }))
+      .system as Record<string, unknown>;
+    expect(moved.wa_id).toBe('15550004444');
+  });
+
+  it('refuses a user id change without a user id, and sends a given system object as is', () => {
+    expect(() =>
+      simulator().build('message.system', { fromUserId: null, systemType: 'user_changed_user_id' }),
+    ).toThrow(/fromUserId/);
+    const system = { type: 'customer_identity_changed', identity: 'x' };
+    expect(
+      itemOf(simulator().build('message.system', { system, systemType: 'user_changed_user_id' }))
+        .system,
+    ).toEqual(system);
+  });
+
+  it.each(WEBHOOK_EVENT_NAMES)('builds %s with identity inputs as a valid payload', (name) => {
+    const input = name.startsWith('message.')
+      ? {
+          from: null,
+          parentUserId: PARENT,
+          ...(name === 'message.system' ? {} : { username: 'u' }),
+        }
+      : name.startsWith('status.')
+        ? { recipientId: null, parentUserId: PARENT }
+        : name === 'user.preference'
+          ? { waId: null, parentUserId: PARENT, username: 'u' }
+          : {};
+    const payload = simulator().build(name, input as never);
+    expect(WebhookPayloadSchema.parse(payload)).toStrictEqual(payload);
+    const { events, issues } = toWebhookEvents(payload);
+    expect(issues).toEqual([]);
+    expect(events.map((event) => event.name)).toEqual([name]);
+    if ('user' in (events[0] ?? {})) {
+      expect(events[0]).toMatchObject({ user: { parentUserId: PARENT } });
+    }
   });
 });
 

@@ -1,5 +1,6 @@
 import {
   AccountUpdateSchema,
+  BusinessUsernameUpdateSchema,
   type InboundContact,
   InboundContactSchema,
   InboundMessageSchema,
@@ -19,6 +20,7 @@ import {
   accountUpdateEvent,
   phoneNumberNameEvent,
   phoneNumberQualityEvent,
+  phoneNumberUsernameEvent,
   platformErrorEvent,
   templateCategoryEvent,
   templateQualityEvent,
@@ -57,6 +59,7 @@ const SINGLE_EVENT_FIELDS: Readonly<
   account_update: single(AccountUpdateSchema, accountUpdateEvent),
   phone_number_quality_update: single(PhoneNumberQualityUpdateSchema, phoneNumberQualityEvent),
   phone_number_name_update: single(PhoneNumberNameUpdateSchema, phoneNumberNameEvent),
+  business_username_updates: single(BusinessUsernameUpdateSchema, phoneNumberUsernameEvent),
 };
 
 /** Where events and issues are collected while a payload is split. */
