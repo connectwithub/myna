@@ -69,3 +69,4 @@ The alternatives lose on one point each. Keeping `from` and adding `fromUserId` 
 - [ADR 0002](0002-zod-as-source-of-types.md): still holds. This record is an exception for the target fields of outbound messages.
 - [ADR 0006](0006-webhook-router-and-dedupe.md): the per-event keys, of which only the preference key changed.
 - [ADR 0003](0003-error-taxonomy.md): 131062 is classified as a `RecipientError`.
+- 2026-10-14: campaign rows and the MCP send tools take `to` or `recipient` as well, so the consequence above about them no longer applies. `CampaignRecipientSchema` carries the same exactly-one refinement, so `.pick()` and `.omit()` throw on it; `.shape` and `.extend` with new keys work.
