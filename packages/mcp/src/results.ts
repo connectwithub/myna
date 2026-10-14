@@ -2,6 +2,7 @@ import {
   type ErrorCategory,
   MetaApiError,
   NetworkError,
+  type SendTarget,
   type SentMessage,
   UnexpectedResponseError,
   ValidationError,
@@ -20,7 +21,7 @@ import type { CallToolResult, ContentBlock } from './sdk.js';
  * - `delivery_unknown`: a send may or may not have reached Meta. Never resend it automatically.
  * - `network`: a call that is not a send got no answer from the Graph API.
  * - `validation`: the input failed a check after the schema's own.
- * - `recipient_not_allowed`: `to` is not on the allow list.
+ * - `recipient_not_allowed`: `to` or `recipient` is not on the allow list.
  * - `local_rate_limit`: the server's own send window is full.
  * - `config`: a setting the tool needs is missing.
  * - `dry_run_only`: the tool works only in dry-run mode.
@@ -120,10 +121,14 @@ export interface SendResult {
   readonly deliveryUnknown: false;
   /** Meta's message id (`wamid.…`); status webhooks for the message carry it. */
   readonly messageId: string;
-  /** The recipient as the call gave it. */
-  readonly to: string;
-  /** The recipient's WhatsApp id as Meta resolved it, when Meta reported one. */
+  /** The recipient's phone number as the call gave it, when it sent by `to`. */
+  readonly to?: string;
+  /** The recipient's business-scoped user id as the call gave it, when it sent by `recipient`. */
+  readonly recipient?: string;
+  /** The recipient's WhatsApp id as Meta resolved it, when Meta reported one for a send by `to`. */
   readonly waId?: string;
+  /** The recipient's business-scoped user id as Meta reported it, for a send by `recipient`. */
+  readonly userId?: string;
   /** Meta's acceptance state, for message types that report one. */
   readonly messageStatus?: string;
 }
@@ -417,22 +422,45 @@ export const SendResultSchema = z.object({
     .literal(false)
     .describe('The outcome is known; an unknown outcome is an error result.'),
   messageId: z.string().describe('Meta’s message id (wamid.…); status webhooks carry it.'),
-  to: z.string().describe('The recipient as the call gave it.'),
-  waId: z.string().optional().describe('The recipient’s WhatsApp id, when Meta reported one.'),
+  to: z
+    .string()
+    .optional()
+    .describe('The recipient’s phone number as the call gave it; absent for a send by recipient.'),
+  recipient: z
+    .string()
+    .optional()
+    .describe(
+      'The recipient’s business-scoped user id as the call gave it; absent for a send by to.',
+    ),
+  waId: z
+    .string()
+    .optional()
+    .describe('The recipient’s WhatsApp id, when Meta reported one for a send by to.'),
+  userId: z
+    .string()
+    .optional()
+    .describe(
+      'The recipient’s business-scoped user id as Meta reported it, for a send by recipient.',
+    ),
   messageStatus: z
     .string()
     .optional()
     .describe('Meta’s acceptance state, for message types that report one.'),
 });
 
-/** The structured result of an accepted send, without `mode`. */
-export function toSendResult(sent: SentMessage, to: string): Omit<SendResult, 'mode'> {
+/**
+ * The structured result of an accepted send, without `mode`: the target the
+ * call used, as it gave it, and whichever id Meta returned for it.
+ */
+export function toSendResult(sent: SentMessage, target: SendTarget): Omit<SendResult, 'mode'> {
   return {
     accepted: true,
     deliveryUnknown: false,
     messageId: sent.id,
-    to,
+    ...(target.to === undefined ? {} : { to: target.to }),
+    ...(target.recipient === undefined ? {} : { recipient: target.recipient }),
     ...(sent.waId === undefined ? {} : { waId: sent.waId }),
+    ...(sent.userId === undefined ? {} : { userId: sent.userId }),
     ...(sent.messageStatus === undefined ? {} : { messageStatus: sent.messageStatus }),
   };
 }

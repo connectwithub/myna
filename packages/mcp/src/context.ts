@@ -50,7 +50,7 @@ export interface MynaContext {
   readonly graph: FakeGraphApi | undefined;
   /**
    * The webhook simulator, with the configured (or the fake's) ids and the first
-   * allow-list entry as its user. Without an app secret it signs with a random
+   * phone number on the allow list as its user. Without an app secret it signs with a random
    * secret that never leaves the process: use {@link MynaContext.signingSimulator}
    * for anything that delivers.
    */
@@ -125,7 +125,7 @@ export function createContext(parts: ContextParts): OwnedContext {
     appSecret: appSecret ?? randomBytes(32).toString('hex'),
     phoneNumberId: parts.client.phoneNumberId,
     businessAccountId: parts.client.businessAccountId,
-    user: settings.allowList?.entries[0],
+    user: settings.allowList?.phones[0],
   });
   const loops = new Map<string, StatusLoop>();
   const closeTasks: Array<() => Promise<void> | void> = [];

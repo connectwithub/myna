@@ -295,6 +295,24 @@ describe('resolveMynaMcpConfig: invalid settings', () => {
     expect(error.message).not.toContain('12345');
   });
 
+  it('accepts business-scoped user ids in the allow list, and points at a lowercase one by index', () => {
+    const env = liveEnv({
+      MYNA_MCP_ALLOWED_RECIPIENTS: ' US.abc123 ,+1 (555) 000-1111, us.abc123 ,GB.ENT.xyz789',
+    });
+    const error = validationErrorOf(() => resolveMynaMcpConfig({ env }));
+    expect(error.issues.map((issue) => issue.path)).toEqual([['allowedRecipients', 2]]);
+    expect(error.message).not.toContain('us.abc123');
+
+    const ok = resolveMynaMcpConfig({
+      env: liveEnv({ MYNA_MCP_ALLOWED_RECIPIENTS: ' US.abc123 ,+1 (555) 000-1111,GB.ENT.xyz789' }),
+    });
+    expect(ok.options.allowedRecipients).toEqual([
+      'US.abc123',
+      '+1 (555) 000-1111',
+      'GB.ENT.xyz789',
+    ]);
+  });
+
   it('fails closed on an allow list that is set but holds no entries', () => {
     for (const value of [' , ', '']) {
       const error = validationErrorOf(() =>
@@ -429,7 +447,7 @@ describe('resolveServerSettings', () => {
       {
         accessToken: TOKEN_CANARY,
         phoneNumberId: '100000000000001',
-        allowedRecipients: ['+1 (555) 000-1111', '15550001111', '15550002222'],
+        allowedRecipients: ['+1 (555) 000-1111', '15550001111', '15550002222', ' US.abc123 '],
         toolsets: ['simulator', 'messages', 'simulator'],
         root: 'fixtures',
         toolTimeoutMs: 1_000,
@@ -437,7 +455,8 @@ describe('resolveServerSettings', () => {
       cwd,
     );
     expect(settings.mode).toBe('live');
-    expect(settings.allowList?.entries).toEqual(['15550001111', '15550002222']);
+    expect(settings.allowList?.phones).toEqual(['15550001111', '15550002222']);
+    expect(settings.allowList?.userIds).toEqual(['US.abc123']);
     expect(settings.toolsets).toEqual(['messages', 'simulator']);
     expect(settings.root).toBe('/work/project/fixtures');
     expect(settings.toolTimeoutMs).toBe(1_000);

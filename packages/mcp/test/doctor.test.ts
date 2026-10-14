@@ -96,6 +96,9 @@ describe('doctor in live mode', () => {
       webhook_url: 'pass',
     });
     expect(report.byId.get('phone_number')?.message).toContain('Myna Test');
+    expect(report.byId.get('allow_list')?.message).toBe(
+      'The send tools may message 1 recipient on the allow list.',
+    );
     const graph = harness?.graph;
     expect(graph?.requests.every((request) => request.method === 'GET')).toBe(true);
     expect(graph?.accepted).toEqual([]);
@@ -150,6 +153,10 @@ describe('doctor in live mode', () => {
       server: { webhookUrl: `http://127.0.0.1:${await closedPort()}/webhook` },
     });
     expect(report.byId.get('allow_list')?.status).toBe('warn');
+    expect(report.byId.get('allow_list')?.message).toBe(
+      'No allow list: the send tools may message any recipient.',
+    );
+    expect(report.byId.get('allow_list')?.hint).toContain('business-scoped user ids');
     expect(report.byId.get('app_secret')?.status).toBe('warn');
     expect(report.byId.get('webhook_url')).toMatchObject({
       status: 'warn',
@@ -207,6 +214,18 @@ describe('doctor in live mode', () => {
     expect(report.byId.get('phone_number')).toMatchObject({
       status: 'fail',
       message: 'The Graph API is unreachable.',
+    });
+  });
+});
+
+describe('doctor with a mixed allow list', () => {
+  it('counts phone numbers and business-scoped user ids together', async () => {
+    const report = await doctor({
+      server: { dryRun: true, allowedRecipients: ['15550001111', 'US.abc123', 'GB.ENT.xyz789'] },
+    });
+    expect(report.byId.get('allow_list')).toMatchObject({
+      status: 'pass',
+      message: 'The send tools may message 3 recipients on the allow list.',
     });
   });
 });

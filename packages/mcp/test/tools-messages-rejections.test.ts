@@ -4,6 +4,7 @@ import { type Harness, startHarness } from './support/harness.js';
 import { expectNoSecrets, TOKEN_CANARY } from './support/secrets.js';
 
 const TO = '15550001111';
+const USER = 'US.abc123';
 const LINK = 'https://example.com/media.png';
 
 let harness: Harness | undefined;
@@ -244,6 +245,78 @@ const VALID: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
   ['send_location', { to: TO, latitude: 1, longitude: 2 }],
   ['send_contacts', { to: TO, contacts: [{ name: { formatted_name: 'Ada' } }] }],
 ];
+
+describe('a send that names neither or both of to and recipient', () => {
+  const targetless = (args: Record<string, unknown>) => {
+    const { to: _to, ...rest } = args;
+    return rest;
+  };
+
+  it.each(VALID)('%s refuses neither, and both, before any request', async (tool, args) => {
+    harness = await live();
+    for (const target of [{}, { to: TO, recipient: USER }]) {
+      const outcome = await harness.call(tool, { ...targetless(args), ...target });
+      expect(outcome.isError, `${tool} ${JSON.stringify(target)}`).toBe(true);
+      expect(outcome.summary).toContain('exactly one of to and recipient');
+      expectNoSecrets(outcome.result);
+    }
+    expect(harness.graph.requests).toEqual([]);
+    expect(harness.graph.accepted).toEqual([]);
+    expect(harness.runtime.ctx.sendWindow.used).toBe(0);
+  });
+
+  it.each(VALID)('%s accepts to alone, and recipient alone', async (tool, args) => {
+    harness = await live();
+    const byPhone = await harness.call(tool, args);
+    expect(byPhone.isError, byPhone.summary).toBe(false);
+    const byUser = await harness.call(tool, { ...targetless(args), recipient: USER });
+    expect(byUser.isError, byUser.summary).toBe(false);
+    expect(harness.graph.accepted).toHaveLength(2);
+    expect(harness.graph.accepted[0]?.payload).toMatchObject({ to: TO });
+    expect(harness.graph.accepted[0]?.payload).not.toHaveProperty('recipient');
+    expect(harness.graph.accepted[1]?.payload).toMatchObject({ recipient: USER });
+    expect(harness.graph.accepted[1]?.payload).not.toHaveProperty('to');
+  });
+
+  it.each([
+    ['a lowercase country code', 'us.abc123'],
+    ['no period', 'USabc123'],
+    ['a character outside letters and digits', 'US.abc-123'],
+    ['more than 128 characters after the period', `US.${'a'.repeat(129)}`],
+    ['an empty string', ''],
+    ['a phone number', TO],
+  ])('refuses a recipient with %s, before any request', async (_why, recipient) => {
+    harness = await live();
+    const outcome = await harness.call('send_text', { recipient, body: 'Hi' });
+    expect(outcome.isError, outcome.summary).toBe(true);
+    expect(harness.graph.requests).toEqual([]);
+  });
+
+  it('puts the rule in the message, whichever field is missing', async () => {
+    harness = await live();
+    const neither = await harness.call('send_text', { body: 'Hi' });
+    expect(neither.summary).toContain(
+      'a phone number in to, or a business-scoped user id in recipient',
+    );
+    const both = await harness.call('send_text', { to: TO, recipient: USER, body: 'Hi' });
+    expect(both.summary).toContain('not both');
+  });
+
+  it('refuses a reaction that carries a recipient and a replyTo, and one that names no one', async () => {
+    harness = await live();
+    const outcomes = [
+      await harness.call('send_reaction', {
+        recipient: USER,
+        messageId: 'w',
+        emoji: '👍',
+        replyTo: 'q',
+      }),
+      await harness.call('send_reaction', { messageId: 'w', emoji: '👍' }),
+    ];
+    for (const outcome of outcomes) expect(outcome.isError).toBe(true);
+    expect(harness.graph.requests).toEqual([]);
+  });
+});
 
 describe('Meta’s refusal of a send', () => {
   it.each(VALID)('%s reports a meta error, with nothing sent', async (tool, args) => {

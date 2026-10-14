@@ -10,6 +10,7 @@ afterEach(async () => {
 });
 
 const TO = '15550001111';
+const USER = 'US.abc123';
 const TINY_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
@@ -114,9 +115,37 @@ describe('the send tools', () => {
         deliveryUnknown: false,
         messageId: accepted?.id,
         to: TO,
+        waId: TO,
       });
+      expect(outcome.structured).not.toHaveProperty('recipient');
+      expect(outcome.structured).not.toHaveProperty('userId');
       expect(outcome.summary.startsWith('[dry run] ')).toBe(true);
       expect(outcome.summary).toContain('Acceptance is not delivery');
+      expect(outcome.summary).not.toContain(secret);
+      expect(outcome.json).toEqual(outcome.structured);
+    },
+  );
+
+  it.each(SEND_ROWS)(
+    '$tool is accepted by recipient too, and the result names the user id, not a phone number',
+    async ({ tool, args, type, secret }) => {
+      harness = await startHarness();
+      const outcome = await harness.call(tool, { recipient: USER, ...args });
+      expect(outcome.isError, outcome.summary).toBe(false);
+      const accepted = harness.graph.accepted.at(-1);
+      expect(harness.graph.accepted).toHaveLength(1);
+      expect(accepted?.payload).toMatchObject({ type, recipient: USER });
+      expect(accepted?.payload).not.toHaveProperty('to');
+      expect(outcome.structured).toMatchObject({
+        mode: 'dry_run',
+        accepted: true,
+        deliveryUnknown: false,
+        messageId: accepted?.id,
+        recipient: USER,
+        userId: USER,
+      });
+      expect(outcome.structured).not.toHaveProperty('to');
+      expect(outcome.structured).not.toHaveProperty('waId');
       expect(outcome.summary).not.toContain(secret);
       expect(outcome.json).toEqual(outcome.structured);
     },
@@ -289,14 +318,19 @@ describe('hints', () => {
     });
   });
 
-  it('requires a recipient on every send tool, and none on mark_read', async () => {
+  it('takes to and recipient on every send tool, and neither on mark_read', async () => {
     harness = await startHarness();
     const { tools } = await harness.client.listTools();
     for (const { tool } of SEND_ROWS) {
-      const required = tools.find((t) => t.name === tool)?.inputSchema.required;
-      expect(required, tool).toContain('to');
+      const properties = Object.keys(
+        tools.find((t) => t.name === tool)?.inputSchema.properties ?? {},
+      );
+      expect(properties, tool).toContain('to');
+      expect(properties, tool).toContain('recipient');
     }
-    expect(tools.find((t) => t.name === 'mark_read')?.inputSchema.required).toEqual(['messageId']);
+    const markRead = tools.find((t) => t.name === 'mark_read')?.inputSchema;
+    expect(markRead?.required).toEqual(['messageId']);
+    expect(Object.keys(markRead?.properties ?? {})).toEqual(['messageId', 'typingIndicator']);
   });
 
   it('gives send_reaction no replyTo', async () => {
@@ -307,6 +341,7 @@ describe('hints', () => {
       'callbackData',
       'emoji',
       'messageId',
+      'recipient',
       'to',
     ]);
   });

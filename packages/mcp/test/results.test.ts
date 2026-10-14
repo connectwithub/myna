@@ -328,14 +328,48 @@ describe('rendering', () => {
   });
 
   it('builds a send result from what cloud-api returned', () => {
-    expect(toSendResult(sent, '+15550001111')).toEqual({
+    expect(toSendResult(sent, { to: '+15550001111' })).toEqual({
       accepted: true,
       deliveryUnknown: false,
       messageId: 'wamid.ABC',
       to: '+15550001111',
       waId: '15550001111',
     });
-    expect(SendResultSchema.parse({ ...toSendResult(sent, '1') })).toBeTruthy();
+    expect(SendResultSchema.parse({ ...toSendResult(sent, { to: '1' }) })).toBeTruthy();
+  });
+
+  it('echoes the recipient a send named, and the user id Meta returned for it', () => {
+    const toUser: SentMessage = { ...sent, waId: undefined, userId: 'US.abc123' };
+    const result = toSendResult(toUser, { recipient: 'US.abc123' });
+    expect(result).toEqual({
+      accepted: true,
+      deliveryUnknown: false,
+      messageId: 'wamid.ABC',
+      recipient: 'US.abc123',
+      userId: 'US.abc123',
+    });
+    expect(result).not.toHaveProperty('to');
+    expect(result).not.toHaveProperty('waId');
+    expect(SendResultSchema.parse(result)).toEqual(result);
+  });
+
+  it('echoes only what exists: no id Meta did not return, and the target as given', () => {
+    const bare: SentMessage = { ...sent, waId: undefined, userId: undefined };
+    expect(toSendResult(bare, { to: ' +1 555 ' })).toEqual({
+      accepted: true,
+      deliveryUnknown: false,
+      messageId: 'wamid.ABC',
+      to: ' +1 555 ',
+    });
+    expect(
+      toSendResult({ ...bare, messageStatus: 'accepted' }, { recipient: 'GB.ENT.x1' }),
+    ).toEqual({
+      accepted: true,
+      deliveryUnknown: false,
+      messageId: 'wamid.ABC',
+      recipient: 'GB.ENT.x1',
+      messageStatus: 'accepted',
+    });
   });
 
   it('lists every error kind once', () => {
@@ -413,7 +447,10 @@ const syntheticSend = defineTool({
   sends: true,
   run: async (input) => {
     if (input.fail !== undefined) return (outcomes.get(input.fail) as () => Promise<never>)();
-    return { structured: toSendResult(sent, input.to), summary: sendSummary('Text', sent) };
+    return {
+      structured: toSendResult(sent, { to: input.to }),
+      summary: sendSummary('Text', sent),
+    };
   },
 });
 

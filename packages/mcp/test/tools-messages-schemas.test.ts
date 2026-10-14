@@ -109,12 +109,33 @@ describe('the published tools', () => {
     }
   });
 
-  it('require a recipient exactly on the thirteen send tools', () => {
-    const withTo = tools
-      .filter((tool) => (tool.inputSchema.required ?? []).includes('to'))
+  it('take a recipient, in to or in recipient, on exactly the thirteen send tools', () => {
+    const properties = (tool: (typeof tools)[number]) =>
+      Object.keys(tool.inputSchema.properties ?? {});
+    const withTarget = tools
+      .filter((tool) => properties(tool).includes('to') && properties(tool).includes('recipient'))
       .map((tool) => tool.name);
-    expect(withTo).toEqual(TOOLSETS.messages.filter((name) => name !== 'mark_read'));
-    expect(withTo).toHaveLength(13);
+    expect(withTarget).toEqual(TOOLSETS.messages.filter((name) => name !== 'mark_read'));
+    expect(withTarget).toHaveLength(13);
+    const withOne = tools.filter(
+      (tool) => properties(tool).includes('to') !== properties(tool).includes('recipient'),
+    );
+    expect(withOne).toEqual([]);
+  });
+
+  it('leave both recipient fields optional in the JSON Schema, and say exactly one is needed', () => {
+    for (const name of TOOLSETS.messages.filter((tool) => tool !== 'mark_read')) {
+      const schema = tools.find((tool) => tool.name === name)?.inputSchema as JsonSchema & {
+        required?: string[];
+      };
+      expect(schema.required ?? [], name).not.toContain('to');
+      expect(schema.required ?? [], name).not.toContain('recipient');
+      expect(schema.properties?.to?.description, name).toContain('exactly one of to and recipient');
+      expect(schema.properties?.recipient?.description, name).toContain(
+        'exactly one of to and recipient',
+      );
+      expect(schema.properties?.recipient?.description, name).toContain('131062');
+    }
   });
 
   it('declare no additional properties on the tools that take no input', () => {

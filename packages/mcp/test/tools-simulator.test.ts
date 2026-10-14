@@ -807,6 +807,41 @@ describe('simulate_loop', () => {
     expect(t.statuses.get(a)).toBe('failed');
   });
 
+  it('delivers the statuses of a send by recipient, and fails it by that user id, whole', async () => {
+    const { t } = await setUp();
+    const sendTo = async (recipient: string) => {
+      const outcome = await call('send_text', { recipient, body: 'hello' });
+      expect(outcome.isError, outcome.summary).toBe(false);
+      return outcome.structured?.messageId as string;
+    };
+    const a = await sendTo('US.abc123');
+    const b = await sendTo('GB.abc123');
+    const c = await send(ALICE);
+    const outcome = await call('simulate_loop', {
+      failures: [
+        { to: 'US.abc123', code: 131026 },
+        { to: ALICE, code: 131047 },
+      ],
+    });
+    expect(outcome.isError, outcome.summary).toBe(false);
+    expect(t.statuses.get(a)).toBe('failed');
+    expect(t.statuses.get(b)).toBe('read');
+    expect(t.statuses.get(c)).toBe('failed');
+  });
+
+  it('delivers sent, delivered and read for a send by recipient with no failure queued', async () => {
+    const { t } = await setUp();
+    const outcome = await call('send_text', { recipient: 'US.abc123', body: 'hello' });
+    const id = outcome.structured?.messageId as string;
+    const delivered = await call('simulate_loop');
+    expect(delivered.structured?.statuses).toEqual([
+      { messageId: id, status: 'sent' },
+      { messageId: id, status: 'delivered' },
+      { messageId: id, status: 'read' },
+    ]);
+    expect(t.statuses.get(id)).toBe('read');
+  });
+
   it('keeps a failure for a later send, then spends it', async () => {
     const { t } = await setUp();
     const first = await call('simulate_loop', { failures: [{ to: BOB, code: 131047 }] });
@@ -908,6 +943,26 @@ describe('planFor', () => {
     phoneNumberId: '1',
     payload: { to },
     acceptedAt: new Date(0),
+  });
+  const messageToUser = (id: string, recipient: string): AcceptedMessage => ({
+    id,
+    phoneNumberId: '1',
+    payload: { recipient },
+    acceptedAt: new Date(0),
+  });
+
+  it('matches a send by recipient against a user id, whole', () => {
+    const queue = [{ to: 'US.abc123', messageId: undefined, code: 3 }];
+    expect(planFor(messageToUser('wamid.A', 'GB.abc123'), queue)).toEqual([
+      'sent',
+      'delivered',
+      'read',
+    ]);
+    expect(planFor(message('wamid.A', '123'), queue)).toEqual(['sent', 'delivered', 'read']);
+    expect(planFor(messageToUser('wamid.A', 'US.abc123'), queue)).toEqual([
+      { status: 'failed', code: 3 },
+    ]);
+    expect(queue).toEqual([]);
   });
 
   it('spends the first failure every given field of which matches', () => {

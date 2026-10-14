@@ -90,6 +90,35 @@ describe('createContext', () => {
     }
   });
 
+  it('takes the first phone number on the allow list as the simulator’s user, skipping user ids', async () => {
+    const mixed = await build({
+      dryRun: true,
+      allowedRecipients: ['US.abc123', '15550009999', '15550008888'],
+      appSecret: APP_SECRET_CANARY,
+    });
+    try {
+      const value = mixed.ctx.simulator.build('message.text', { body: 'hi' }).entry[0]?.changes[0]
+        ?.value as { messages: Array<{ from: string }> };
+      expect(value.messages[0]?.from).toBe('15550009999');
+    } finally {
+      await mixed.close();
+    }
+
+    const idsOnly = await build({
+      dryRun: true,
+      allowedRecipients: ['US.abc123'],
+      appSecret: APP_SECRET_CANARY,
+    });
+    try {
+      const value = idsOnly.ctx.simulator.build('message.text', { body: 'hi' }).entry[0]?.changes[0]
+        ?.value as { messages: Array<{ from: string }> };
+      expect(value.messages[0]?.from).toMatch(/^\d{6,20}$/);
+      expect(value.messages[0]?.from).not.toContain('US.');
+    } finally {
+      await idsOnly.close();
+    }
+  });
+
   it('refuses to sign without an app secret, naming MYNA_APP_SECRET', async () => {
     const { ctx, close } = await build({ dryRun: true });
     try {

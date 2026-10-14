@@ -234,7 +234,7 @@ export const ERROR_NOTES: ReadonlyMap<string, ErrorNote> = new Map<string, Error
     note(
       'Parameter value not valid',
       'A parameter holds a value Meta does not accept, such as a malformed phone number or a media id that does not belong to this number.',
-      'Read details for the field at fault. Give to as the full international number, and check a media id with get_media.',
+      'Read details for the field at fault. Give to as the full international number (or recipient as the whole business-scoped user id), and check a media id with get_media.',
     ),
   ],
   [
@@ -258,15 +258,15 @@ export const ERROR_NOTES: ReadonlyMap<string, ErrorNote> = new Map<string, Error
     note(
       'Message undeliverable',
       'WhatsApp could not deliver the message: the number is not on WhatsApp, the user has not accepted the latest terms or uses an old app version, or the user blocked the business.',
-      'Do not resend the same message. Check that to is the full international number of a WhatsApp user, and ask the user to update WhatsApp if they should be reachable.',
+      'Do not resend the same message. Check that to (the full international number) or recipient (the whole user id Meta sent) names a WhatsApp user, and ask them to update WhatsApp if they should be reachable.',
     ),
   ],
   [
     '131030',
     note(
       'Recipient not in the test number’s allow list',
-      'This is a test number, which can message only the recipients on its allow list in the Meta app dashboard (up to five).',
-      'Add the recipient to the test number’s allow list in the app dashboard (WhatsApp, API Setup), or send to a number already on it. MYNA_MCP_ALLOWED_RECIPIENTS is a separate, local list.',
+      'This is a test number, which can message only the recipients on its allow list in the Meta app dashboard (up to five), and it refuses every send by recipient, a business-scoped user id.',
+      'Add the recipient to the test number’s allow list in the app dashboard (WhatsApp, API Setup), or send to a number already on it with to. MYNA_MCP_ALLOWED_RECIPIENTS is a separate, local list.',
     ),
   ],
   [

@@ -151,6 +151,9 @@ const OUTPUT: Readonly<Record<string, (output: ReadonlyArray<string>) => void>> 
     expect(output[3]).toBe('true recipient_not_allowed');
     expect(output[4]).toBe('1');
   },
+  recipient(output) {
+    expect(output).toEqual(['US.abc123 US.abc123 undefined', 'true 131062', 'true 1']);
+  },
   'resolve-config'(output) {
     expect(output).toEqual([
       'serve stdio',

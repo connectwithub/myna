@@ -5,8 +5,8 @@
  * business profile, and deliver simulated webhooks to a local endpoint, with a
  * `doctor` check, five resources and two prompts.
  *
- * It is safe by default: every send names its recipient, an allow list refuses
- * everyone else, secrets never leave the process, and a dry run answers every
+ * It is safe by default: every send names its recipient, by phone number or by
+ * business-scoped user id, an allow list refuses everyone else, secrets never leave the process, and a dry run answers every
  * tool from an in-process fake Graph API. The `myna-mcp` command serves it over
  * stdio or loopback HTTP.
  *

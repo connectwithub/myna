@@ -35,6 +35,7 @@ import {
   type ReadResourceResult,
   type ToolAnnotations,
 } from './sdk.js';
+import { toSendTarget } from './tools/inputs.js';
 
 /**
  * The hint profiles of the tool table. Every tool sets all four hints from one
@@ -121,8 +122,9 @@ export interface ToolDefinition<
   /** The hint profile from the tool table. */
   readonly hints: HintProfile;
   /**
-   * The tool sends a message to `input.to`: the allow list and the send window
-   * apply, and an outcome that cannot be known becomes `delivery_unknown`.
+   * The tool sends a message to `input.to` or `input.recipient`: the allow list
+   * and the send window apply, and an outcome that cannot be known becomes
+   * `delivery_unknown`.
    */
   readonly sends: boolean;
   /**
@@ -142,7 +144,8 @@ export type AnyToolDefinition = ToolDefinition<AnyObjectSchema, AnyObjectSchema>
 
 /**
  * Define a tool. Checks, when the module loads, that the name, toolset and
- * hint profile agree with the tool table, and that a tool that sends has a `to`.
+ * hint profile agree with the tool table, and that a tool that sends has a
+ * `to` or a `recipient` field.
  *
  * @throws {Error} for a definition that contradicts the tool table.
  */
@@ -159,8 +162,14 @@ export function defineTool<I extends AnyObjectSchema, O extends AnyObjectSchema>
   if (!Object.hasOwn(HINTS, definition.hints)) {
     throw new Error(`Tool ${definition.name} has an unknown hint profile`);
   }
-  if (definition.sends && (definition.hints !== 'send' || !('to' in definition.input.shape))) {
-    throw new Error(`Tool ${definition.name} sends, so it needs the send profile and a to field`);
+  if (
+    definition.sends &&
+    (definition.hints !== 'send' ||
+      !('to' in definition.input.shape || 'recipient' in definition.input.shape))
+  ) {
+    throw new Error(
+      `Tool ${definition.name} sends, so it needs the send profile and a to or recipient field`,
+    );
   }
   return Object.freeze({ ...definition });
 }
@@ -399,14 +408,20 @@ async function runTool(
 type ToolRunResultOf = ToolRunResult<Record<string, unknown>>;
 
 function admitSend(ctx: MynaContext, input: Record<string, unknown>): void {
-  const to = typeof input.to === 'string' ? input.to : '';
+  // The SDK has refused a call that names neither or both before a handler runs,
+  // but `callTool` is exported and can receive input nobody validated, so the
+  // rule is enforced here too rather than trusted.
+  const target = toSendTarget({
+    to: typeof input.to === 'string' ? input.to : undefined,
+    recipient: typeof input.recipient === 'string' ? input.recipient : undefined,
+  });
   const allowList = ctx.settings.allowList;
-  if (allowList !== undefined && !allowList.allows(to)) {
+  if (allowList !== undefined && !allowList.allows(target)) {
     throw new ToolFailure(
       'recipient_not_allowed',
       'This recipient is not on the allow list, so nothing was sent to it.',
       {
-        hint: 'To allow it, add the number to MYNA_MCP_ALLOWED_RECIPIENTS (or --allowed-recipients) and restart the server.',
+        hint: 'To allow it, add the phone number or business-scoped user id to MYNA_MCP_ALLOWED_RECIPIENTS (or --allowed-recipients) and restart the server.',
       },
     );
   }

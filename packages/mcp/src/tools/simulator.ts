@@ -54,7 +54,7 @@ export const SimulatedEventInputSchema = z.strictObject({
     .nullable()
     .optional()
     .describe(
-      'message.*: the sender, digits only without +, or null for a sender Meta names only by user id. Default: the first allow-list entry, or a sample number.',
+      'message.*: the sender, digits only without +, or null for a sender Meta names only by user id. Default: the first phone number on the allow list, or a sample number.',
     ),
   fromUserId: z
     .string()
@@ -196,7 +196,7 @@ export const SimulatedEventInputSchema = z.strictObject({
     .nullable()
     .optional()
     .describe(
-      'status.*: the recipient, digits only without +, or null for a recipient Meta names only by user id. Default: the first allow-list entry, or a sample number.',
+      'status.*: the recipient, digits only without +, or null for a recipient Meta names only by user id. Default: the first phone number on the allow list, or a sample number.',
     ),
   recipientUserId: z
     .string()
@@ -801,7 +801,7 @@ export const simulateReplayTool = defineTool({
 
 /** A failure `simulate_loop` puts on the next send that matches it. */
 interface QueuedFailure {
-  /** The recipient's digits, when the failure names one. */
+  /** The recipient, when the failure names one: a phone number's digits, or a business-scoped user id whole. */
   readonly to: string | undefined;
   /** The message id, when the failure names one. */
   readonly messageId: string | undefined;
@@ -817,13 +817,23 @@ const queuedFailures = new WeakMap<StatusLoop, QueuedFailure[]>();
 
 const digitsOf = (value: string) => value.replace(/\D/g, '');
 
+/**
+ * A recipient as `simulate_loop` compares it: a phone number by its digits, a
+ * business-scoped user id whole. A phone number has no letters and a user id
+ * always has, so the letters tell them apart without a second guess.
+ */
+const comparableRecipient = (value: string) =>
+  /[A-Za-z]/.test(value) ? value.trim() : digitsOf(value);
+
+/** Who an accepted send went to, in the form {@link comparableRecipient} gives. */
 function recipientOf(message: AcceptedMessage): string {
   const payload = message.payload;
-  const to =
+  const { to, recipient } =
     typeof payload === 'object' && payload !== null
-      ? (payload as Record<string, unknown>).to
-      : undefined;
-  return typeof to === 'string' ? digitsOf(to) : '';
+      ? (payload as Record<string, unknown>)
+      : { to: undefined, recipient: undefined };
+  if (typeof to === 'string') return comparableRecipient(to);
+  return typeof recipient === 'string' ? comparableRecipient(recipient) : '';
 }
 
 /**
@@ -890,7 +900,7 @@ export const simulateLoopTool = defineTool({
   toolset: 'simulator',
   title: 'Deliver send statuses',
   description:
-    'Dry run only: deliver the status webhooks (sent, delivered, read) of every message the fake Graph API accepted since the last call for this url and order, signed, to your local endpoint. failures turn the next matching send into one failed status with a Meta error code. Nothing runs in the background: call it again after more sends.',
+    'Dry run only: deliver the status webhooks (sent, delivered, read) of every message the fake Graph API accepted since the last call for this url and order, signed, to your local endpoint. failures turn the next matching send into one failed status with a Meta error code; a failure names the send by its to (a phone number, matched by digits) or its recipient (a business-scoped user id, matched whole), or by message id. Nothing runs in the background: call it again after more sends.',
   input: z.object({
     url: UrlSchema.optional(),
     order: z
@@ -906,7 +916,9 @@ export const simulateLoopTool = defineTool({
             .string()
             .min(1)
             .optional()
-            .describe('Fail the next send to this recipient, as the send gave it in to.'),
+            .describe(
+              'Fail the next send to this recipient, as the send gave it in to or recipient: a phone number is matched by its digits, a business-scoped user id (such as US.abc123) whole.',
+            ),
           messageId: z
             .string()
             .min(1)
@@ -961,7 +973,7 @@ export const simulateLoopTool = defineTool({
     const { loop, failures } = statusLoop(ctx, simulator, graph, url, input.order ?? 'forward');
     for (const failure of wanted) {
       failures.push({
-        to: failure.to === undefined ? undefined : digitsOf(failure.to),
+        to: failure.to === undefined ? undefined : comparableRecipient(failure.to),
         messageId: failure.messageId,
         code: failure.code,
       });

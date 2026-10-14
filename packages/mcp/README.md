@@ -80,7 +80,7 @@ That file now holds your token: keep it out of version control. If `myna-mcp` is
 | `WHATSAPP_BUSINESS_ACCOUNT_ID` | `--business-account-id <id>` | unset | The WhatsApp Business Account id; the template tools need it |
 | `MYNA_MCP_GRAPH_API_VERSION` | `--graph-api-version <v>` | v25.0 | Graph API version, `v<major>.<minor>` |
 | `MYNA_MCP_DRY_RUN` | `--dry-run` | off | Use an in-process fake Graph API; 1 or true turns it on, from either source |
-| `MYNA_MCP_ALLOWED_RECIPIENTS` | `--allowed-recipients <list>` | unset: every recipient | Comma-separated numbers the send tools may message |
+| `MYNA_MCP_ALLOWED_RECIPIENTS` | `--allowed-recipients <list>` | unset: every recipient | Comma-separated recipients (phone numbers or business-scoped user ids) the send tools may message |
 | `MYNA_APP_SECRET` | — | unset | App secret simulated webhooks are signed with; must match the local endpoint |
 | `MYNA_MCP_WEBHOOK_URL` | `--webhook-url <url>` | unset | Loopback URL of the local webhook endpoint the `simulate_*` tools deliver to |
 | `MYNA_MCP_ROOT` | `--root <dir>` | the working directory | Directory every file path must stay inside |
@@ -108,9 +108,9 @@ When both a variable and its flag are set, the variable wins and a warning names
 
 **Secrets come from the environment only.** `WHATSAPP_TOKEN`, `MYNA_APP_SECRET` and `MYNA_MCP_HTTP_TOKEN` have no flag, because other users of the machine can read a process's arguments but not its environment. A flag named like a secret (`--token`, `--access-token`, `--app-secret`, `--http-token`) is a usage error, and its message never repeats the value. The Graph API's base URL and the `fetch` the client uses are embedding options only: no variable or flag can point the token at another host.
 
-**The dry run.** `MYNA_MCP_DRY_RUN=1` or `--dry-run` starts the fake Graph API from `@mynakit/cloud-api/testing` in the server's process, on 127.0.0.1, with its own token and ids. The configured token goes nowhere: `doctor` checks its shape and nothing more. The fake holds three templates, all `en_US` and approved: `hello_world` (utility, no variables, the name of the sample template Meta gives test numbers, so the same `send_template` call works in both modes), `order_update` (utility, positional variables and a quick-reply button) and `seasonal_offer` (marketing, a named variable and a URL button with a variable). A template send for any other name or language gets 132001, as it would from Meta. Every tool keeps its schema, annotations, checks and limits, the allow list included, so a dry-run session refuses exactly what a live one would. The dry run is on when either the variable or the flag turns it on: `MYNA_MCP_DRY_RUN=0` together with `--dry-run` is a dry run, because precedence never turns a safety setting off.
+**The dry run.** `MYNA_MCP_DRY_RUN=1` or `--dry-run` starts the fake Graph API from `@mynakit/cloud-api/testing` in the server's process, on 127.0.0.1, with its own token and ids. The configured token goes nowhere: `doctor` checks its shape and nothing more. The fake holds four templates, all `en_US` and approved: `hello_world` (utility, no variables, the name of the sample template Meta gives test numbers, so the same `send_template` call works in both modes), `order_update` (utility, positional variables and a quick-reply button), `seasonal_offer` (marketing, a named variable and a URL button with a variable) and `login_code` (authentication, one variable and a copy-code button). Sent by `recipient`, `login_code` gets 131062, as Meta refuses an authentication template that way. A template send for any other name or language gets 132001, as it would from Meta. Every tool keeps its schema, annotations, checks and limits, the allow list included, so a dry-run session refuses exactly what a live one would. The dry run is on when either the variable or the flag turns it on: `MYNA_MCP_DRY_RUN=0` together with `--dry-run` is a dry run, because precedence never turns a safety setting off.
 
-**The allow list.** `MYNA_MCP_ALLOWED_RECIPIENTS` is a comma-separated list. Spaces, `-`, `(`, `)` and a leading `+` are ignored in each entry, and what is left must be 6 to 20 digits. A send tool accepts a `to` whose digits, without a leading `+`, equal an entry exactly. The list fails closed: one that is set but holds no entries, or an entry that is not a phone number, stops the server at start instead of being ignored, because a typo must never widen who the server may message. Unset, every recipient is allowed; in live mode the server then logs a warning at start and `doctor` warns. List numbers in the form the agent will pass in `to`, because a user's WhatsApp id can differ from their phone number. A Meta test number has an allow list of its own (code 131030), which still applies; the server's list guards numbers that have none.
+**The allow list.** `MYNA_MCP_ALLOWED_RECIPIENTS` is a comma-separated list of recipients, each a phone number or a business-scoped user id (BSUID). In a phone number, spaces, `-`, `(`, `)` and a leading `+` are ignored, and what is left must be 6 to 20 digits. A BSUID is a two-letter country code in capitals, a period and up to 128 letters and digits, such as `US.abc123`, with `ENT.` after the period for a parent BSUID; it is trimmed and kept whole, and compared with its letter case. A send tool accepts a `to` whose digits, without a leading `+`, equal a phone entry exactly, and a `recipient` that equals a BSUID entry exactly; a phone entry never allows a `recipient`, nor a BSUID entry a `to`. The list fails closed: one that is set but holds no entries, or an entry that is neither a phone number nor a BSUID (a lowercase country code, for one), stops the server at start instead of being ignored, because a typo must never widen who the server may message. Unset, every recipient is allowed; in live mode the server then logs a warning at start and `doctor` warns. List recipients in the form the agent will pass in `to` or `recipient`, because a user's WhatsApp id can differ from their phone number, and a BSUID names a user only to the business portfolio that received it. A Meta test number has an allow list of its own (code 131030), which still applies, and a test number refuses every send by BSUID; the server's list guards numbers that have none.
 
 **Toolsets.** Thirty tools are a lot for some clients, so `MYNA_MCP_TOOLSETS=messages,templates` serves only those toolsets and `doctor`. Switching a toolset off removes its tools from `tools/list`; it never changes a tool that stays. An unknown toolset name is an error.
 
@@ -120,9 +120,57 @@ When both a variable and its flag are set, the variable wins and a warning names
 
 Thirty tools: `doctor`, which is always on, and five toolsets. `tools/list` returns them in the order of the tables below, and `TOOL_NAMES` holds the names in the same order. The names, schemas and annotations are the same in both modes.
 
-- Every send tool requires `to`, the recipient. They also take `callbackData` (your own string, up to the cap in `myna://limits`, echoed in the message's status webhooks) and, except `send_reaction`, `replyTo` to quote a message you received.
+- Every send tool names its recipient in exactly one of `to` (a phone number) and `recipient` (a business-scoped user id, whole, such as `US.abc123`): a call with neither, or with both, is refused before any request, and the JSON Schema marks both optional because it cannot say "exactly one". One-tap, zero-tap and copy-code authentication templates need `to`, because Meta refuses them by `recipient` with error 131062. They also take `callbackData` (your own string, up to the cap in `myna://limits`, echoed in the message's status webhooks) and, except `send_reaction`, `replyTo` to quote a message you received.
 - Media is named by exactly one of `mediaId` (media uploaded to this number) and `link` (a public https URL).
 - Every field of every input schema has a description, and caps come from cloud-api's `LIMITS` and `MEDIA_TYPES`, so `tools/list` and `myna://limits` are the reference for inputs.
+
+A send result carries the recipient as the call gave it, `to` or `recipient`, and the id Meta reported for it: `waId` for a send by `to`, `userId` for a send by `recipient`. In a dry run the fake answers as Meta does, so this runs as written:
+
+<!-- example: recipient -->
+```ts
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
+import { createMynaMcpServer } from '@mynakit/mcp';
+
+const myna = await createMynaMcpServer({
+  dryRun: true,
+  allowedRecipients: ['US.abc123', '15550001111'],
+});
+const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+const connection = serveStdio(() => myna.createServer(), { transport: serverSide });
+const client = new Client(
+  { name: 'my-agent', version: '1.0.0' },
+  { versionNegotiation: { mode: 'auto' } },
+);
+await client.connect(clientSide);
+
+// A send by business-scoped user id: the result echoes recipient and Meta's userId.
+const text = await client.callTool({
+  name: 'send_text',
+  arguments: { recipient: 'US.abc123', body: 'Hello from my agent' },
+});
+const result = text.structuredContent as { recipient?: string; userId?: string; to?: string };
+console.log(result.recipient, result.userId, result.to); // US.abc123 US.abc123 undefined
+
+// An authentication template needs the phone number: Meta refuses it by recipient (131062).
+const code = await client.callTool({
+  name: 'send_template',
+  arguments: { recipient: 'US.abc123', name: 'login_code', language: 'en_US', body: ['123456'] },
+});
+const detail = code.content[1];
+console.log(code.isError, detail?.type === 'text' ? JSON.parse(detail.text).error.code : ''); // true 131062
+
+// Both fields at once are refused before any request, so only the first send was accepted.
+const both = await client.callTool({
+  name: 'send_text',
+  arguments: { to: '15550001111', recipient: 'US.abc123', body: 'Hello' },
+});
+console.log(both.isError, myna.graph?.accepted.length); // true 1
+
+await client.close();
+await connection.close();
+await myna.close();
+```
 
 Every tool sets all four annotation hints, from one of eight profiles. MCP's own defaults (destructive, open world) would mislabel most tools. Hints are advice for clients that ask before a call; the server's safety never rests on them. `openWorldHint` describes live mode, where a call reaches Meta: the simulator tools reach only loopback, so it is false for them.
 
@@ -237,8 +285,8 @@ Protocol errors are only for an unknown tool, resource or prompt, an invalid pro
 | `meta` | Meta answered with its error object; for a send, nothing was sent | the error's own |
 | `delivery_unknown` | A send may or may not have reached Meta | no |
 | `network` | A call that is not a send got no answer | yes |
-| `validation` | The input failed a check after the schema's own, or cloud-api's | no |
-| `recipient_not_allowed` | `to` is not on the allow list | no |
+| `validation` | The input failed a check after the schema's own, or cloud-api's; also a send that names neither or both of `to` and `recipient` and skipped the schema | no |
+| `recipient_not_allowed` | `to` or `recipient` is not on the allow list | no |
 | `local_rate_limit` | The server's send window is full; `retryAfterMs` says when it frees | yes |
 | `config` | A setting the tool needs is missing: the business account id, the app secret or the webhook URL | no |
 | `dry_run_only` | A dry-run-only tool was called in live mode | no |
@@ -253,8 +301,8 @@ Protocol errors are only for an unknown tool, resource or prompt, an invalid pro
 
 The server is meant to run next to a model that acts on text it reads, some of it written by people you do not know, so its safety holds without trusting the model, the annotations or the client. [ADR 0008](../../docs/adr/0008-mcp-safety-model.md) has the reasoning.
 
-- **Explicit recipients.** Every send tool requires `to`, and no default recipient exists anywhere in the configuration. A call that leaves out `to` is an error, not a send to someone.
-- **An allow list.** The check runs after the input schema and before cloud-api's validation or any request. A refusal is `recipient_not_allowed`: no request is made, and it does not count against the send window. See Configuration for the rules, and why a list that is set but empty stops the server.
+- **Explicit recipients.** Every send names its recipient in exactly one of `to` and `recipient`, and no default recipient exists anywhere in the configuration. A call that names neither is an error, not a send to someone, and one that names both is an error too, because Meta would send to `to` and ignore `recipient`. The server checks this itself, before the allow list, for input that did not pass through the schema.
+- **An allow list.** The check runs after the input schema and before cloud-api's validation or any request, on `to` against the phone entries and on `recipient` against the BSUID entries. A refusal is `recipient_not_allowed`: no request is made, and it does not count against the send window. See Configuration for the rules, and why a list that is set but empty stops the server.
 - **Secrets stay in the process.** The token goes only to the Graph client, which sends it only to the Graph API and Meta's media hosts. A redactor built at start replaces the token, the app secret and the HTTP token with `[redacted]` in every content block, structured result, JSON-RPC error message and log line. That is the second line of defence: no tool returns a secret in the first place.
 - **A dry run.** Every tool can be tried with no account and no risk. See Configuration.
 - **Three outcomes for a send.** *Accepted*: the result has `accepted: true` and `deliveryUnknown: false`, and says that acceptance is not delivery. *Rejected*: Meta answered with its error object, or a local check refused; `deliveryUnknown` is false and nothing was sent. *Unknown*: `kind: "delivery_unknown"`, `deliveryUnknown: true`, `retryable: false`. That covers a dropped connection, a gateway error page, a success without a message id, and a timeout or cancellation after the request started. **A send whose outcome is unknown is never resent automatically.** It may have been delivered, and a second send would deliver twice: check the recipient's chat or wait for a status webhook. The result, its summary and the server's instructions to the model all say so.
@@ -270,9 +318,9 @@ The app you are building receives status webhooks and inbound messages from Meta
 - `simulate_event` builds one event with realistic defaults, signs it and POSTs it. `event` is any name in `WEBHOOK_EVENT_NAMES` (`message.text`, `status.read`, `status.failed`, `template.status` and the rest), and `input` overrides the builder's defaults, such as `{ "body": "Hi!" }` for `message.text`. `includePayload` returns the payload as well.
 - `simulate_build` returns the payload without signing or delivering it, so it needs neither the app secret nor an endpoint.
 - `simulate_replay` re-signs recorded webhooks (a file, or a directory read in file-name order, at most 500 files) and delivers them. `timing: "recorded"` keeps Meta's spacing, divided by `speed` and capped by `maxDelayMs`, which is at most 5 000. A recording is a `.json` file of the form `{ meta: { recordedOn, receivedAt? }, body }`, the format `myna-webhooks replay` reads. A malformed file is an error that names it, and nothing is delivered; once delivery starts, it stops at the first refusal.
-- `simulate_loop` closes the loop in a dry run: it turns every send the fake accepted since the last call into `sent`, `delivered` and `read` webhooks for the endpoint, each with the send's `callbackData`. `order: "reverse"` delivers `read`, `delivered`, `sent`, to check that your handler folds out-of-order statuses. `failures` (each with `to` or `messageId`, and a Meta `code`) make the next flush that sees a matching message deliver a `failed` status with that code instead of its usual statuses, and are then spent. The server keeps one status loop per URL and order, so a second call delivers only what is new. It is a bounded flush, never a background timer. In live mode the call is refused with `dry_run_only`.
+- `simulate_loop` closes the loop in a dry run: it turns every send the fake accepted since the last call into `sent`, `delivered` and `read` webhooks for the endpoint, each with the send's `callbackData`. `order: "reverse"` delivers `read`, `delivered`, `sent`, to check that your handler folds out-of-order statuses. `failures` (each with `to` or `messageId`, and a Meta `code`) make the next flush that sees a matching message deliver a `failed` status with that code instead of its usual statuses, and are then spent. A send is matched by its `to` or by its `recipient`: a phone number in a failure's `to` is compared by its digits, a business-scoped user id (such as `US.abc123`) whole. The server keeps one status loop per URL and order, so a second call delivers only what is new. It is a bounded flush, never a background timer. In live mode the call is refused with `dry_run_only`.
 
-The three signing tools need `MYNA_APP_SECRET`, set to the secret the endpoint verifies with, and an endpoint: `url` on the call, or `MYNA_MCP_WEBHOOK_URL`. Only loopback URLs are accepted (`localhost`, `127.0.0.0/8`, `[::1]`): any other is `url_not_loopback`, and having no URL at all is `config`. An endpoint that answers outside 2xx is `endpoint_rejected` with its status; 401 means it verifies with a different secret. The simulated user is the first number on the allow list, and the ids are the configured ones, or the fake's in a dry run.
+The three signing tools need `MYNA_APP_SECRET`, set to the secret the endpoint verifies with, and an endpoint: `url` on the call, or `MYNA_MCP_WEBHOOK_URL`. Only loopback URLs are accepted (`localhost`, `127.0.0.0/8`, `[::1]`): any other is `url_not_loopback`, and having no URL at all is `config`. An endpoint that answers outside 2xx is `endpoint_rejected` with its status; 401 means it verifies with a different secret. The simulated user is the first phone number on the allow list, and the ids are the configured ones, or the fake's in a dry run.
 
 This runs the loop in process: a router on loopback, a dry-run server, and an agent that sends a message and asks for its statuses.
 
@@ -349,10 +397,11 @@ In a dry run the network checks run against the fake, and the token and ids are 
 |---|---|---|
 | Code 190, usually on `phone_number` | The token is invalid or has expired. A user token expires, and a password change or removal from the business account invalidates it | Create a system-user token, which does not expire the way a user token does, and set `WHATSAPP_TOKEN` |
 | Code 100 with subcode 33 on `phone_number` | This token sees no number with that id, often because the business account id was pasted as the phone-number id | `WHATSAPP_PHONE_NUMBER_ID` is the id of the number as WhatsApp Manager shows it; the business account id goes in `WHATSAPP_BUSINESS_ACCOUNT_ID` |
-| Code 131030 from a send | Meta's own allow list for a test number: it can message only the recipients added to it in your Meta app, up to five. This is not the server's `recipient_not_allowed` | Add the recipient to the test number's list in the app's WhatsApp setup |
+| Code 131030 from a send | Meta's own allow list for a test number: it can message only the recipients added to it in your Meta app, up to five, and it refuses every send by `recipient`. This is not the server's `recipient_not_allowed` | Add the recipient to the test number's list in the app's WhatsApp setup, and send to a phone number with `to` |
 | Code 131047, usually in a `failed` status | A free-form message more than 24 hours after the user last wrote to the number. Meta accepts it, then reports the failure by webhook | Send an approved template with `send_template`; the `diagnose_failed_send` prompt explains the code |
-| Code 132001 | The template does not exist in that language: the name and language code must match a translation exactly | `list_templates` and `get_template` show what exists. The dry run answers 132001 for a name or language outside its three templates |
-| `recipient_not_allowed` | The server's allow list refused `to`, and nothing was sent | Add the number to `MYNA_MCP_ALLOWED_RECIPIENTS` and restart the server |
+| Code 131062 from a send | An authentication template (one-tap, zero-tap or copy-code) was sent by `recipient`, and Meta needs the user's phone number for those | Send it with `to`. If only the BSUID is known, the user has to share their phone number with the business first |
+| Code 132001 | The template does not exist in that language: the name and language code must match a translation exactly | `list_templates` and `get_template` show what exists. The dry run answers 132001 for a name or language outside its four templates |
+| `recipient_not_allowed` | The server's allow list refused `to` or `recipient`, and nothing was sent | Add the phone number or BSUID to `MYNA_MCP_ALLOWED_RECIPIENTS` and restart the server |
 | `delivery_unknown` | The send may or may not have been delivered | Do not resend; check the recipient's chat or wait for a status webhook |
 
 For a failure that arrives later as a `failed` status webhook, give the `diagnose_failed_send` prompt the code from the webhook, and `simulate_loop` with `failures` shows your handler one.

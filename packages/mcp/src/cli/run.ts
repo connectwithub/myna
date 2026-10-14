@@ -264,7 +264,7 @@ function listenForSignals(source: SignalSource): {
 function startLine(info: MynaServerInfo, where: string, auth?: string): string {
   const mode = info.mode === 'dry_run' ? 'dry-run mode' : 'live mode';
   const allowList = info.allowList.enabled
-    ? `allow list of ${info.allowList.size} ${info.allowList.size === 1 ? 'number' : 'numbers'}`
+    ? `allow list of ${info.allowList.size} ${info.allowList.size === 1 ? 'recipient' : 'recipients'}`
     : 'no allow list';
   return [
     `myna-mcp ${info.version} serving ${where} in ${mode}`,

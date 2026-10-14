@@ -46,13 +46,18 @@ const rowsOf = (outcome: { structured: Record<string, unknown> | undefined }) =>
   (outcome.structured?.templates ?? []) as Row[];
 
 describe('list_templates', () => {
-  it('lists the three seeded templates of the dry run, without their components', async () => {
+  it('lists the four seeded templates of the dry run, without their components', async () => {
     harness = await startHarness();
     const outcome = await call(harness, 'list_templates');
     expect(outcome.isError, outcome.summary).toBe(false);
     expect(outcome.structured).toMatchObject({ mode: 'dry_run', truncated: false });
     const rows = rowsOf(outcome);
-    expect(rows.map((row) => row.name)).toEqual(['hello_world', 'order_update', 'seasonal_offer']);
+    expect(rows.map((row) => row.name)).toEqual([
+      'hello_world',
+      'order_update',
+      'seasonal_offer',
+      'login_code',
+    ]);
     expect(rows[0]).toEqual({
       id: DRY_RUN_TEMPLATES[0]?.id,
       name: 'hello_world',
@@ -62,7 +67,7 @@ describe('list_templates', () => {
       parameter_format: 'POSITIONAL',
     });
     expect(rows.every((row) => !('components' in row))).toBe(true);
-    expect(outcome.summary).toContain('3 templates');
+    expect(outcome.summary).toContain('4 templates');
     expect(outcome.summary).toContain('hello_world (en_US, APPROVED)');
   });
 
@@ -78,7 +83,12 @@ describe('list_templates', () => {
   it('includes the parameter format when Meta reports it, and get_template keeps it', async () => {
     harness = await startHarness();
     const rows = rowsOf(await call(harness, 'list_templates'));
-    expect(rows.map((row) => row.parameter_format)).toEqual(['POSITIONAL', 'POSITIONAL', 'NAMED']);
+    expect(rows.map((row) => row.parameter_format)).toEqual([
+      'POSITIONAL',
+      'POSITIONAL',
+      'NAMED',
+      'POSITIONAL',
+    ]);
     const got = await call(harness, 'get_template', { id: DRY_RUN_TEMPLATES[2]?.id });
     expect(got.structured?.template).toMatchObject({ parameter_format: 'NAMED' });
     await harness.close();
@@ -98,8 +108,8 @@ describe('list_templates', () => {
     expect(outcome.structured).toMatchObject({ truncated: true });
     expect(outcome.summary).toContain('more exist');
 
-    const exact = await call(harness, 'list_templates', { maxItems: 3 });
-    expect(rowsOf(exact)).toHaveLength(3);
+    const exact = await call(harness, 'list_templates', { maxItems: 4 });
+    expect(rowsOf(exact)).toHaveLength(4);
     expect(exact.structured).toMatchObject({ truncated: false });
   });
 
@@ -131,7 +141,7 @@ describe('list_templates', () => {
     expect(rowsOf(pending)).toEqual([]);
     expect(pending.summary).toContain('No templates found');
     const approved = await call(harness, 'list_templates', { status: 'APPROVED' });
-    expect(rowsOf(approved)).toHaveLength(3);
+    expect(rowsOf(approved)).toHaveLength(4);
   });
 
   it.each([

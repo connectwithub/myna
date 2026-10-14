@@ -223,6 +223,35 @@ describe('myna-mcp usage and configuration errors', () => {
   });
 });
 
+describe('myna-mcp start line', () => {
+  it('counts phone numbers and business-scoped user ids together, as recipients', async () => {
+    const cli = memoryIo({
+      ...SECRETS,
+      MYNA_MCP_ALLOWED_RECIPIENTS: '15550001111, US.abc123 ,GB.ENT.xyz789',
+    });
+    const exit = run(['--dry-run'], cli.io);
+    const client = new Client(
+      { name: 'cli-test-client', version: '0.0.0' },
+      { versionNegotiation: { mode: 'auto' } },
+    );
+    await client.connect(cli.clientTransport());
+    const sent = await client.callTool({
+      name: 'send_text',
+      arguments: { recipient: 'US.abc123', body: 'Hello from the CLI test' },
+    });
+    expect(sent.isError).not.toBe(true);
+    const refused = await client.callTool({
+      name: 'send_text',
+      arguments: { recipient: 'US.other', body: 'Hello' },
+    });
+    expect(refused.isError).toBe(true);
+    cli.endInput();
+    expect(await exit).toBe(0);
+    await client.close();
+    expect(cli.stderr().split('\n')[0]).toContain('allow list of 3 recipients');
+  });
+});
+
 describe('myna-mcp over stdio', () => {
   it('serves until the input ends, then exits 0, with only MCP messages on stdout', async () => {
     const cli = memoryIo({ ...SECRETS, MYNA_MCP_ALLOWED_RECIPIENTS: '15550001111' });
@@ -254,7 +283,7 @@ describe('myna-mcp over stdio', () => {
 
     const start = cli.stderr().split('\n')[0] ?? '';
     expect(start).toMatch(/^myna-mcp info: myna-mcp \S+ serving stdio in dry-run mode/);
-    expect(start).toContain('allow list of 1 number');
+    expect(start).toContain('allow list of 1 recipient');
     expect(start).toContain('toolsets messages, media, templates, account, simulator');
     expect(cli.stderr()).toContain('input ended; shutting down');
     expect(cli.listeners()).toBe(0);

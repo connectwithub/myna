@@ -119,7 +119,7 @@ describe.skipIf(!BUILT && !BUILD_REQUIRED)(title, () => {
     expect(errors).toEqual([]);
     const log = Buffer.concat(stderr).toString('utf8');
     expect(log).toMatch(/myna-mcp info: myna-mcp \S+ serving stdio in dry-run mode/);
-    expect(log).toContain('allow list of 1 number');
+    expect(log).toContain('allow list of 1 recipient');
     expectNoSecrets(log);
   });
 

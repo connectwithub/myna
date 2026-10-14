@@ -34,11 +34,11 @@ export interface MynaServerInfo {
   readonly businessAccountId?: string;
   /** The Graph API version in request paths. */
   readonly graphApiVersion: string;
-  /** Whether an allow list is set, and how many numbers it holds. */
+  /** Whether an allow list is set, and how many recipients it holds. */
   readonly allowList: {
     /** An allow list is set. */
     readonly enabled: boolean;
-    /** Numbers on it. */
+    /** Recipients on it: phone numbers and business-scoped user ids together. */
     readonly size: number;
   };
   /** The toolsets served. */
@@ -189,7 +189,7 @@ export async function startServer(
   const { ctx } = owned;
   if (ctx.mode === 'live' && settings.allowList === undefined) {
     ctx.log.warn(
-      'No allow list is set: the send tools may message any number. Set MYNA_MCP_ALLOWED_RECIPIENTS to limit them.',
+      'No allow list is set: the send tools may message any recipient. Set MYNA_MCP_ALLOWED_RECIPIENTS to limit them.',
     );
   }
 
@@ -220,8 +220,9 @@ export function serverInstructions(ctx: MynaContext): string {
       ? 'It is in dry-run mode: an in-process fake answers instead of Meta, results carry mode "dry_run", and every summary starts with "[dry run]".'
       : 'It is in live mode: calls reach Meta, and results carry mode "live". In a dry run they carry mode "dry_run" and summaries start with "[dry run]".',
     ctx.settings.allowList === undefined
-      ? 'Every send names its recipient in `to`; no allow list is set.'
-      : 'Every send names its recipient in `to`, and only numbers on the allow list are accepted; others get recipient_not_allowed and nothing is sent.',
+      ? 'Every send names its recipient in `to` (a phone number) or in `recipient` (a business-scoped user id), exactly one of the two; no allow list is set.'
+      : 'Every send names its recipient in `to` (a phone number) or in `recipient` (a business-scoped user id), exactly one of the two, and only recipients on the allow list are accepted; others get recipient_not_allowed and nothing is sent.',
+    'One-tap, zero-tap and copy-code authentication templates need `to`: Meta refuses them by `recipient` with error 131062, so send those to a phone number.',
     'A send that ends in delivery_unknown may have been sent: never resend it automatically. Check the recipient’s chat or wait for a status webhook, because a resend may deliver twice.',
     'Acceptance is not delivery: sent, delivered and read arrive as status webhooks, which the simulate_* tools deliver to a local endpoint.',
   ];
@@ -286,7 +287,7 @@ function describeServer(ctx: MynaContext): MynaServerInfo {
     graphApiVersion: ctx.settings.graphApiVersion,
     allowList: Object.freeze({
       enabled: allowList !== undefined,
-      size: allowList?.entries.length ?? 0,
+      size: (allowList?.phones.length ?? 0) + (allowList?.userIds.length ?? 0),
     }),
     toolsets: ctx.settings.toolsets,
     tools: Object.freeze(enabledTools(ctx).map((tool) => tool.name)),

@@ -1,18 +1,32 @@
-import { type InteractiveHeaderInput, LIMITS, type MediaRef } from '@mynakit/cloud-api';
+import {
+  BusinessScopedUserIdSchema,
+  type InteractiveHeaderInput,
+  LIMITS,
+  type MediaRef,
+  type SendInputBase,
+  type SendTarget,
+} from '@mynakit/cloud-api';
 import * as z from 'zod';
 import { ToolFailure } from '../results.js';
 
 /**
- * The recipient fields every send tool takes: `to`, `replyTo` and `callbackData`.
- * Spread them into a tool's input schema; `send_reaction` leaves out `replyTo`.
+ * The recipient fields every send tool takes: `to` or `recipient` (exactly one),
+ * `replyTo` and `callbackData`. Spread them into a tool's input schema and add
+ * {@link requireOneTarget} to it; `send_reaction` leaves out `replyTo`. `to` and
+ * `recipient` are optional in the JSON Schema, which cannot say "exactly one";
+ * the field descriptions do.
  */
 export const recipientFields = {
   to: z
     .string()
     .min(1)
+    .optional()
     .describe(
-      'Recipient phone number in international format: digits with an optional leading +, e.g. 15551234567. When the server has an allow list, the number must be on it.',
+      'Recipient phone number in international format: digits with an optional leading +, e.g. 15551234567. Give exactly one of to and recipient. When the server has an allow list, the number must be on it.',
     ),
+  recipient: BusinessScopedUserIdSchema.optional().describe(
+    'Recipient business-scoped user id (BSUID), whole and as Meta sent it: a two-letter country code in capitals, a period, then letters and digits, e.g. US.abc123 (a parent BSUID has ENT. after the period). Give exactly one of to and recipient. One-tap, zero-tap and copy-code authentication templates cannot go to a recipient: Meta refuses them with error 131062, so use to. When the server has an allow list, the id must be on it.',
+  ),
   replyTo: z
     .string()
     .min(1)
@@ -27,24 +41,65 @@ export const recipientFields = {
     ),
 } as const;
 
+/** The two fields that name who a message goes to, as a tool receives them. */
+export interface TargetInput {
+  /** The recipient's phone number. */
+  readonly to?: string | undefined;
+  /** The recipient's business-scoped user id. */
+  readonly recipient?: string | undefined;
+}
+
 /** The recipient fields as a tool receives them, after the schema's checks. */
-export interface RecipientInput {
-  /** The recipient. */
-  readonly to: string;
+export interface RecipientInput extends TargetInput {
   /** The message to quote. */
   readonly replyTo?: string | undefined;
   /** Echoed in status webhooks. */
   readonly callbackData?: string | undefined;
 }
 
+function targetMessage(input: TargetInput): string {
+  return input.to === undefined
+    ? 'Give exactly one of to and recipient: a phone number in to, or a business-scoped user id in recipient.'
+    : 'Give exactly one of to and recipient, not both: to is a phone number, recipient a business-scoped user id.';
+}
+
+/**
+ * A refinement for an object schema that spreads {@link recipientFields}:
+ * exactly one of `to` and `recipient`. The server's allow list and send window
+ * come after it, so a call that names neither or both never reaches them.
+ */
+export function requireOneTarget(
+  value: TargetInput,
+  ctx: z.core.$RefinementCtx<TargetInput>,
+): void {
+  if ((value.to === undefined) === (value.recipient === undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['to'], message: targetMessage(value) });
+  }
+}
+
+/**
+ * The recipient fields as cloud-api's {@link SendTarget}: `{ to }` or
+ * `{ recipient }`.
+ *
+ * @throws {ToolFailure} `validation` unless exactly one of `to` and `recipient` is given.
+ */
+export function toSendTarget(input: TargetInput): SendTarget {
+  if (input.to !== undefined && input.recipient === undefined) return { to: input.to };
+  if (input.recipient !== undefined && input.to === undefined)
+    return { recipient: input.recipient };
+  const message = targetMessage(input);
+  throw new ToolFailure('validation', message, { issues: [{ path: ['to'], message }] });
+}
+
 /**
  * The recipient fields as cloud-api's `SendInputBase`, leaving out what was not
- * given. The return type is inferred, not declared, so a mapper's type test can
- * see every key it produces.
+ * given. The target is the one the call named, as given.
+ *
+ * @throws {ToolFailure} `validation` unless exactly one of `to` and `recipient` is given.
  */
-export function toSendBase(input: RecipientInput) {
+export function toSendBase(input: RecipientInput): SendInputBase {
   return {
-    to: input.to,
+    ...toSendTarget(input),
     ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
     ...(input.callbackData === undefined ? {} : { callbackData: input.callbackData }),
   };

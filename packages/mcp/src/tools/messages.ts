@@ -15,33 +15,38 @@ import {
   mediaFields,
   recipientFields,
   requireOneMedia,
+  requireOneTarget,
   toInteractiveHeader,
   toMediaRef,
   toSendBase,
+  toSendTarget,
 } from './inputs.js';
 
 // The pattern every tool follows, shown by send_text:
-// 1. an input schema whose fields all have descriptions and take their caps from LIMITS;
+// 1. an input schema whose fields all have descriptions and take their caps from LIMITS, and
+//    that refuses a call naming neither or both of `to` and `recipient`;
 // 2. a mapper to the cloud-api helper's input, with an inferred return type for the type test;
-// 3. the definition: hints from the tool table, `sends` for a tool that messages `to`;
+// 3. the definition: hints from the tool table, `sends` for a tool that messages a recipient;
 // 4. a handler that calls the helper and returns the structured result and a summary
 //    that names what was sent, never its content.
 
 /** The input of `send_text`. */
-export const SendTextInputSchema = z.object({
-  ...recipientFields,
-  body: z
-    .string()
-    .min(1)
-    .max(LIMITS.textBody)
-    .describe(
-      `The message text, at most ${LIMITS.textBody} characters. WhatsApp formatting such as *bold* works.`,
-    ),
-  previewUrl: z
-    .boolean()
-    .optional()
-    .describe('Show a link preview for the first URL in the body. Default false.'),
-});
+export const SendTextInputSchema = z
+  .object({
+    ...recipientFields,
+    body: z
+      .string()
+      .min(1)
+      .max(LIMITS.textBody)
+      .describe(
+        `The message text, at most ${LIMITS.textBody} characters. WhatsApp formatting such as *bold* works.`,
+      ),
+    previewUrl: z
+      .boolean()
+      .optional()
+      .describe('Show a link preview for the first URL in the body. Default false.'),
+  })
+  .superRefine(requireOneTarget);
 
 /** The input of `messages.sendText` for a `send_text` call. */
 export function toSendTextInput(input: z.output<typeof SendTextInputSchema>) {
@@ -64,8 +69,9 @@ export const sendTextTool = defineTool({
   hints: 'send',
   sends: true,
   run: async (input, ctx) => {
-    const sent = await ctx.client.messages.sendText(toSendTextInput(input));
-    return { structured: toSendResult(sent, input.to), summary: sendSummary('Text message', sent) };
+    const request = toSendTextInput(input);
+    const sent = await ctx.client.messages.sendText(request);
+    return { structured: toSendResult(sent, request), summary: sendSummary('Text message', sent) };
   },
 });
 
@@ -196,7 +202,8 @@ export const SendTemplateInputSchema = z
         message: 'Give either components, or header, body and buttons; not both.',
       });
     }
-  });
+  })
+  .superRefine(requireOneTarget);
 
 /** A tool’s template header as cloud-api’s {@link TemplateHeaderInput}. */
 export function toTemplateHeader(
@@ -274,15 +281,16 @@ export const sendTemplateTool = defineTool({
   toolset: 'messages',
   title: 'Send a template message',
   description:
-    'Send an approved message template by name and language, filling its variables with header, body and buttons (or Meta’s components array). Templates are the only messages allowed outside the 24-hour window, and Meta may charge for them by category; check list_templates for the exact name and language.',
+    'Send an approved message template by name and language, filling its variables with header, body and buttons (or Meta’s components array). Templates are the only messages allowed outside the 24-hour window, and Meta may charge for them by category; check list_templates for the exact name and language. Name the recipient in to (a phone number) or recipient (a business-scoped user id), exactly one; one-tap, zero-tap and copy-code authentication templates need to, because Meta refuses them by recipient with error 131062.',
   input: SendTemplateInputSchema,
   output: SendResultSchema,
   hints: 'send',
   sends: true,
   run: async (input, ctx) => {
-    const sent = await ctx.client.messages.sendTemplate(toSendTemplateInput(input));
+    const request = toSendTemplateInput(input);
+    const sent = await ctx.client.messages.sendTemplate(request);
     return {
-      structured: toSendResult(sent, input.to),
+      structured: toSendResult(sent, request),
       summary: sendSummary(`Template ${input.name} (${input.language})`, sent),
     };
   },
@@ -301,7 +309,8 @@ const captionField = z
 /** The input of `send_image`. */
 export const SendImageInputSchema = z
   .object({ ...recipientFields, ...mediaFields, caption: captionField })
-  .superRefine(requireOneMedia);
+  .superRefine(requireOneMedia)
+  .superRefine(requireOneTarget);
 
 /** The input of `messages.sendImage` for a `send_image` call. */
 export function toSendImageInput(input: z.output<typeof SendImageInputSchema>) {
@@ -324,15 +333,17 @@ export const sendImageTool = defineTool({
   hints: 'send',
   sends: true,
   run: async (input, ctx) => {
-    const sent = await ctx.client.messages.sendImage(toSendImageInput(input));
-    return { structured: toSendResult(sent, input.to), summary: sendSummary('Image', sent) };
+    const request = toSendImageInput(input);
+    const sent = await ctx.client.messages.sendImage(request);
+    return { structured: toSendResult(sent, request), summary: sendSummary('Image', sent) };
   },
 });
 
 /** The input of `send_video`. */
 export const SendVideoInputSchema = z
   .object({ ...recipientFields, ...mediaFields, caption: captionField })
-  .superRefine(requireOneMedia);
+  .superRefine(requireOneMedia)
+  .superRefine(requireOneTarget);
 
 /** The input of `messages.sendVideo` for a `send_video` call. */
 export function toSendVideoInput(input: z.output<typeof SendVideoInputSchema>) {
@@ -355,8 +366,9 @@ export const sendVideoTool = defineTool({
   hints: 'send',
   sends: true,
   run: async (input, ctx) => {
-    const sent = await ctx.client.messages.sendVideo(toSendVideoInput(input));
-    return { structured: toSendResult(sent, input.to), summary: sendSummary('Video', sent) };
+    const request = toSendVideoInput(input);
+    const sent = await ctx.client.messages.sendVideo(request);
+    return { structured: toSendResult(sent, request), summary: sendSummary('Video', sent) };
   },
 });
 
@@ -372,7 +384,8 @@ export const SendDocumentInputSchema = z
       .optional()
       .describe('File name the recipient sees; its extension picks the icon.'),
   })
-  .superRefine(requireOneMedia);
+  .superRefine(requireOneMedia)
+  .superRefine(requireOneTarget);
 
 /** The input of `messages.sendDocument` for a `send_document` call. */
 export function toSendDocumentInput(input: z.output<typeof SendDocumentInputSchema>) {
@@ -396,8 +409,9 @@ export const sendDocumentTool = defineTool({
   hints: 'send',
   sends: true,
   run: async (input, ctx) => {
-    const sent = await ctx.client.messages.sendDocument(toSendDocumentInput(input));
-    return { structured: toSendResult(sent, input.to), summary: sendSummary('Document', sent) };
+    const request = toSendDocumentInput(input);
+    const sent = await ctx.client.messages.sendDocument(request);
+    return { structured: toSendResult(sent, request), summary: sendSummary('Document', sent) };
   },
 });
 
@@ -413,7 +427,8 @@ export const SendAudioInputSchema = z
         'Send as a voice message. The file must be Ogg with the Opus codec. Default false.',
       ),
   })
-  .superRefine(requireOneMedia);
+  .superRefine(requireOneMedia)
+  .superRefine(requireOneTarget);
 
 /** The input of `messages.sendAudio` for a `send_audio` call. */
 export function toSendAudioInput(input: z.output<typeof SendAudioInputSchema>) {
@@ -436,16 +451,18 @@ export const sendAudioTool = defineTool({
   hints: 'send',
   sends: true,
   run: async (input, ctx) => {
-    const sent = await ctx.client.messages.sendAudio(toSendAudioInput(input));
+    const request = toSendAudioInput(input);
+    const sent = await ctx.client.messages.sendAudio(request);
     const what = input.voice === true ? 'Voice message' : 'Audio';
-    return { structured: toSendResult(sent, input.to), summary: sendSummary(what, sent) };
+    return { structured: toSendResult(sent, request), summary: sendSummary(what, sent) };
   },
 });
 
 /** The input of `send_sticker`. */
 export const SendStickerInputSchema = z
   .object({ ...recipientFields, ...mediaFields })
-  .superRefine(requireOneMedia);
+  .superRefine(requireOneMedia)
+  .superRefine(requireOneTarget);
 
 /** The input of `messages.sendSticker` for a `send_sticker` call. */
 export function toSendStickerInput(input: z.output<typeof SendStickerInputSchema>) {
@@ -464,8 +481,9 @@ export const sendStickerTool = defineTool({
   hints: 'send',
   sends: true,
   run: async (input, ctx) => {
-    const sent = await ctx.client.messages.sendSticker(toSendStickerInput(input));
-    return { structured: toSendResult(sent, input.to), summary: sendSummary('Sticker', sent) };
+    const request = toSendStickerInput(input);
+    const sent = await ctx.client.messages.sendSticker(request);
+    return { structured: toSendResult(sent, request), summary: sendSummary('Sticker', sent) };
   },
 });
 
@@ -481,38 +499,40 @@ const footerField = z
   .describe(`Footer text, at most ${LIMITS.interactiveFooter} characters.`);
 
 /** The input of `send_reply_buttons`. */
-export const SendReplyButtonsInputSchema = z.object({
-  ...recipientFields,
-  body: z
-    .string()
-    .min(1)
-    .max(LIMITS.interactiveBody)
-    .describe(`The message text, at most ${LIMITS.interactiveBody} characters.`),
-  buttons: z
-    .array(
-      z.object({
-        id: z
-          .string()
-          .min(1)
-          .max(LIMITS.replyButtonId)
-          .describe(
-            `Comes back in the reply webhook when the button is tapped; at most ${LIMITS.replyButtonId} characters, distinct across the buttons.`,
-          ),
-        title: z
-          .string()
-          .min(1)
-          .max(LIMITS.replyButtonTitle)
-          .describe(`The button label, at most ${LIMITS.replyButtonTitle} characters.`),
-      }),
-    )
-    .min(1)
-    .max(LIMITS.replyButtons)
-    .describe(`One to ${LIMITS.replyButtons} reply buttons.`),
-  header: InteractiveHeaderSchema.optional().describe(
-    'Optional header: text, or an image, video or document by mediaId or link.',
-  ),
-  footer: footerField,
-});
+export const SendReplyButtonsInputSchema = z
+  .object({
+    ...recipientFields,
+    body: z
+      .string()
+      .min(1)
+      .max(LIMITS.interactiveBody)
+      .describe(`The message text, at most ${LIMITS.interactiveBody} characters.`),
+    buttons: z
+      .array(
+        z.object({
+          id: z
+            .string()
+            .min(1)
+            .max(LIMITS.replyButtonId)
+            .describe(
+              `Comes back in the reply webhook when the button is tapped; at most ${LIMITS.replyButtonId} characters, distinct across the buttons.`,
+            ),
+          title: z
+            .string()
+            .min(1)
+            .max(LIMITS.replyButtonTitle)
+            .describe(`The button label, at most ${LIMITS.replyButtonTitle} characters.`),
+        }),
+      )
+      .min(1)
+      .max(LIMITS.replyButtons)
+      .describe(`One to ${LIMITS.replyButtons} reply buttons.`),
+    header: InteractiveHeaderSchema.optional().describe(
+      'Optional header: text, or an image, video or document by mediaId or link.',
+    ),
+    footer: footerField,
+  })
+  .superRefine(requireOneTarget);
 
 /** The input of `messages.sendReplyButtons` for a `send_reply_buttons` call. */
 export function toSendReplyButtonsInput(input: z.output<typeof SendReplyButtonsInputSchema>) {
@@ -537,83 +557,86 @@ export const sendReplyButtonsTool = defineTool({
   hints: 'send',
   sends: true,
   run: async (input, ctx) => {
-    const sent = await ctx.client.messages.sendReplyButtons(toSendReplyButtonsInput(input));
+    const request = toSendReplyButtonsInput(input);
+    const sent = await ctx.client.messages.sendReplyButtons(request);
     return {
-      structured: toSendResult(sent, input.to),
+      structured: toSendResult(sent, request),
       summary: sendSummary('Reply-button message', sent),
     };
   },
 });
 
 /** The input of `send_list`. */
-export const SendListInputSchema = z.object({
-  ...recipientFields,
-  body: z
-    .string()
-    .min(1)
-    .max(LIMITS.listBody)
-    .describe(`The message text, at most ${LIMITS.listBody} characters.`),
-  buttonText: z
-    .string()
-    .min(1)
-    .max(LIMITS.listButtonText)
-    .describe(
-      `Label of the button that opens the list, at most ${LIMITS.listButtonText} characters.`,
-    ),
-  sections: z
-    .array(
-      z.object({
-        title: z
-          .string()
-          .min(1)
-          .max(LIMITS.listSectionTitle)
-          .optional()
-          .describe(
-            `Section title, at most ${LIMITS.listSectionTitle} characters. Required when the list has more than one section.`,
-          ),
-        rows: z
-          .array(
-            z.object({
-              id: z
-                .string()
-                .min(1)
-                .max(LIMITS.listRowId)
-                .describe(
-                  `Comes back in the reply webhook when the row is chosen; at most ${LIMITS.listRowId} characters, distinct across the list.`,
-                ),
-              title: z
-                .string()
-                .min(1)
-                .max(LIMITS.listRowTitle)
-                .describe(`Row title, at most ${LIMITS.listRowTitle} characters.`),
-              description: z
-                .string()
-                .min(1)
-                .max(LIMITS.listRowDescription)
-                .optional()
-                .describe(`Row description, at most ${LIMITS.listRowDescription} characters.`),
-            }),
-          )
-          .min(1)
-          .max(LIMITS.listRows)
-          .describe('The section’s rows; at least one.'),
-      }),
-    )
-    .min(1)
-    .max(LIMITS.listSections)
-    .describe(
-      `One to ${LIMITS.listSections} sections, with at most ${LIMITS.listRows} rows across all of them.`,
-    ),
-  header: z
-    .string()
-    .min(1)
-    .max(LIMITS.interactiveHeaderText)
-    .optional()
-    .describe(
-      `Header text, at most ${LIMITS.interactiveHeaderText} characters. A list takes a text header only.`,
-    ),
-  footer: footerField,
-});
+export const SendListInputSchema = z
+  .object({
+    ...recipientFields,
+    body: z
+      .string()
+      .min(1)
+      .max(LIMITS.listBody)
+      .describe(`The message text, at most ${LIMITS.listBody} characters.`),
+    buttonText: z
+      .string()
+      .min(1)
+      .max(LIMITS.listButtonText)
+      .describe(
+        `Label of the button that opens the list, at most ${LIMITS.listButtonText} characters.`,
+      ),
+    sections: z
+      .array(
+        z.object({
+          title: z
+            .string()
+            .min(1)
+            .max(LIMITS.listSectionTitle)
+            .optional()
+            .describe(
+              `Section title, at most ${LIMITS.listSectionTitle} characters. Required when the list has more than one section.`,
+            ),
+          rows: z
+            .array(
+              z.object({
+                id: z
+                  .string()
+                  .min(1)
+                  .max(LIMITS.listRowId)
+                  .describe(
+                    `Comes back in the reply webhook when the row is chosen; at most ${LIMITS.listRowId} characters, distinct across the list.`,
+                  ),
+                title: z
+                  .string()
+                  .min(1)
+                  .max(LIMITS.listRowTitle)
+                  .describe(`Row title, at most ${LIMITS.listRowTitle} characters.`),
+                description: z
+                  .string()
+                  .min(1)
+                  .max(LIMITS.listRowDescription)
+                  .optional()
+                  .describe(`Row description, at most ${LIMITS.listRowDescription} characters.`),
+              }),
+            )
+            .min(1)
+            .max(LIMITS.listRows)
+            .describe('The section’s rows; at least one.'),
+        }),
+      )
+      .min(1)
+      .max(LIMITS.listSections)
+      .describe(
+        `One to ${LIMITS.listSections} sections, with at most ${LIMITS.listRows} rows across all of them.`,
+      ),
+    header: z
+      .string()
+      .min(1)
+      .max(LIMITS.interactiveHeaderText)
+      .optional()
+      .describe(
+        `Header text, at most ${LIMITS.interactiveHeaderText} characters. A list takes a text header only.`,
+      ),
+    footer: footerField,
+  })
+  .superRefine(requireOneTarget);
 
 /** The input of `messages.sendList` for a `send_list` call. */
 export function toSendListInput(input: z.output<typeof SendListInputSchema>) {
@@ -646,33 +669,36 @@ export const sendListTool = defineTool({
   hints: 'send',
   sends: true,
   run: async (input, ctx) => {
-    const sent = await ctx.client.messages.sendList(toSendListInput(input));
+    const request = toSendListInput(input);
+    const sent = await ctx.client.messages.sendList(request);
     return {
-      structured: toSendResult(sent, input.to),
+      structured: toSendResult(sent, request),
       summary: sendSummary('List message', sent),
     };
   },
 });
 
 /** The input of `send_cta_url`. */
-export const SendCtaUrlInputSchema = z.object({
-  ...recipientFields,
-  body: z
-    .string()
-    .min(1)
-    .max(LIMITS.interactiveBody)
-    .describe(`The message text, at most ${LIMITS.interactiveBody} characters.`),
-  displayText: z
-    .string()
-    .min(1)
-    .max(LIMITS.ctaUrlDisplayText)
-    .describe(`The button label, at most ${LIMITS.ctaUrlDisplayText} characters.`),
-  url: z.string().min(1).describe('The https URL the button opens.'),
-  header: InteractiveHeaderSchema.optional().describe(
-    'Optional header: text, or an image, video or document by mediaId or link.',
-  ),
-  footer: footerField,
-});
+export const SendCtaUrlInputSchema = z
+  .object({
+    ...recipientFields,
+    body: z
+      .string()
+      .min(1)
+      .max(LIMITS.interactiveBody)
+      .describe(`The message text, at most ${LIMITS.interactiveBody} characters.`),
+    displayText: z
+      .string()
+      .min(1)
+      .max(LIMITS.ctaUrlDisplayText)
+      .describe(`The button label, at most ${LIMITS.ctaUrlDisplayText} characters.`),
+    url: z.string().min(1).describe('The https URL the button opens.'),
+    header: InteractiveHeaderSchema.optional().describe(
+      'Optional header: text, or an image, video or document by mediaId or link.',
+    ),
+    footer: footerField,
+  })
+  .superRefine(requireOneTarget);
 
 /** The input of `messages.sendCtaUrl` for a `send_cta_url` call. */
 export function toSendCtaUrlInput(input: z.output<typeof SendCtaUrlInputSchema>) {
@@ -698,9 +724,10 @@ export const sendCtaUrlTool = defineTool({
   hints: 'send',
   sends: true,
   run: async (input, ctx) => {
-    const sent = await ctx.client.messages.sendCtaUrl(toSendCtaUrlInput(input));
+    const request = toSendCtaUrlInput(input);
+    const sent = await ctx.client.messages.sendCtaUrl(request);
     return {
-      structured: toSendResult(sent, input.to),
+      structured: toSendResult(sent, request),
       summary: sendSummary('Link-button message', sent),
     };
   },
@@ -714,19 +741,22 @@ export const sendCtaUrlTool = defineTool({
  * The input of `send_reaction`. A reaction names its message, so it takes no
  * `replyTo`, and a call that passes one is refused rather than ignored.
  */
-export const SendReactionInputSchema = z.strictObject({
-  to: recipientFields.to,
-  callbackData: recipientFields.callbackData,
-  messageId: z.string().min(1).describe('Id (wamid.…) of the message to react to.'),
-  emoji: z
-    .string()
-    .describe('The emoji to react with. An empty string removes an earlier reaction.'),
-});
+export const SendReactionInputSchema = z
+  .strictObject({
+    to: recipientFields.to,
+    recipient: recipientFields.recipient,
+    callbackData: recipientFields.callbackData,
+    messageId: z.string().min(1).describe('Id (wamid.…) of the message to react to.'),
+    emoji: z
+      .string()
+      .describe('The emoji to react with. An empty string removes an earlier reaction.'),
+  })
+  .superRefine(requireOneTarget);
 
 /** The input of `messages.sendReaction` for a `send_reaction` call. */
 export function toSendReactionInput(input: z.output<typeof SendReactionInputSchema>) {
   return {
-    to: input.to,
+    ...toSendTarget(input),
     ...(input.callbackData === undefined ? {} : { callbackData: input.callbackData }),
     messageId: input.messageId,
     emoji: input.emoji,
@@ -745,20 +775,23 @@ export const sendReactionTool = defineTool({
   hints: 'send',
   sends: true,
   run: async (input, ctx) => {
-    const sent = await ctx.client.messages.sendReaction(toSendReactionInput(input));
+    const request = toSendReactionInput(input);
+    const sent = await ctx.client.messages.sendReaction(request);
     const what = input.emoji === '' ? 'Reaction removal' : 'Reaction';
-    return { structured: toSendResult(sent, input.to), summary: sendSummary(what, sent) };
+    return { structured: toSendResult(sent, request), summary: sendSummary(what, sent) };
   },
 });
 
 /** The input of `send_location`. */
-export const SendLocationInputSchema = z.object({
-  ...recipientFields,
-  latitude: latitudeField,
-  longitude: longitudeField,
-  name: z.string().min(1).optional().describe('Name of the place.'),
-  address: z.string().min(1).optional().describe('Address of the place.'),
-});
+export const SendLocationInputSchema = z
+  .object({
+    ...recipientFields,
+    latitude: latitudeField,
+    longitude: longitudeField,
+    name: z.string().min(1).optional().describe('Name of the place.'),
+    address: z.string().min(1).optional().describe('Address of the place.'),
+  })
+  .superRefine(requireOneTarget);
 
 /** The input of `messages.sendLocation` for a `send_location` call. */
 export function toSendLocationInput(input: z.output<typeof SendLocationInputSchema>) {
@@ -783,18 +816,21 @@ export const sendLocationTool = defineTool({
   hints: 'send',
   sends: true,
   run: async (input, ctx) => {
-    const sent = await ctx.client.messages.sendLocation(toSendLocationInput(input));
-    return { structured: toSendResult(sent, input.to), summary: sendSummary('Location', sent) };
+    const request = toSendLocationInput(input);
+    const sent = await ctx.client.messages.sendLocation(request);
+    return { structured: toSendResult(sent, request), summary: sendSummary('Location', sent) };
   },
 });
 
 /** The input of `send_contacts`. */
-export const SendContactsInputSchema = z.object({
-  ...recipientFields,
-  contacts: ContactsMessageSchema.shape.contacts.describe(
-    `One to ${LIMITS.contactsPerMessage} contact cards in Meta’s wire format. Each needs name.formatted_name; phones, emails, addresses, org, urls and birthday are sent as given.`,
-  ),
-});
+export const SendContactsInputSchema = z
+  .object({
+    ...recipientFields,
+    contacts: ContactsMessageSchema.shape.contacts.describe(
+      `One to ${LIMITS.contactsPerMessage} contact cards in Meta’s wire format. Each needs name.formatted_name; phones, emails, addresses, org, urls and birthday are sent as given.`,
+    ),
+  })
+  .superRefine(requireOneTarget);
 
 /** The input of `messages.sendContacts` for a `send_contacts` call. */
 export function toSendContactsInput(input: z.output<typeof SendContactsInputSchema>) {
@@ -813,10 +849,11 @@ export const sendContactsTool = defineTool({
   hints: 'send',
   sends: true,
   run: async (input, ctx) => {
-    const sent = await ctx.client.messages.sendContacts(toSendContactsInput(input));
+    const request = toSendContactsInput(input);
+    const sent = await ctx.client.messages.sendContacts(request);
     const count = input.contacts.length;
     return {
-      structured: toSendResult(sent, input.to),
+      structured: toSendResult(sent, request),
       summary: sendSummary(count === 1 ? 'Contact card' : `${count} contact cards`, sent),
     };
   },

@@ -179,15 +179,15 @@ export const DOCTOR_CHECKS: ReadonlyArray<DoctorCheckDefinition> = Object.freeze
         return ctx.mode === 'live'
           ? finding(
               'warn',
-              'No allow list: the send tools may message any number.',
-              'Set MYNA_MCP_ALLOWED_RECIPIENTS to the numbers you test with.',
+              'No allow list: the send tools may message any recipient.',
+              'Set MYNA_MCP_ALLOWED_RECIPIENTS to the phone numbers and business-scoped user ids you test with.',
             )
           : finding('info', 'No allow list; in live mode every recipient would be allowed.');
       }
-      const size = allowList.entries.length;
+      const size = allowList.phones.length + allowList.userIds.length;
       return finding(
         'pass',
-        `The send tools may message ${size} ${size === 1 ? 'number' : 'numbers'} on the allow list.`,
+        `The send tools may message ${size} ${size === 1 ? 'recipient' : 'recipients'} on the allow list.`,
       );
     },
   },

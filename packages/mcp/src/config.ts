@@ -49,9 +49,11 @@ export interface MynaMcpServerOptions {
   /** Start an in-process fake Graph API and send everything there. Default false. */
   dryRun?: boolean | undefined;
   /**
-   * The only numbers the send tools may message, in international format;
-   * spaces, `-`, `(`, `)` and a leading `+` are ignored. Unset allows every
-   * recipient; an empty list is an error.
+   * The only recipients the send tools may message: phone numbers in
+   * international format, where spaces, `-`, `(`, `)` and a leading `+` are
+   * ignored, and business-scoped user ids such as `US.abc123`, kept whole with
+   * their country code in capitals. Unset allows every recipient; an empty list
+   * is an error.
    */
   allowedRecipients?: ReadonlyArray<string> | undefined;
   /** The app secret simulated webhooks are signed with: the one the local endpoint verifies with. */
@@ -171,7 +173,8 @@ export const CONFIG_SETTINGS: ReadonlyArray<ConfigSetting> = Object.freeze([
     value: '<list>',
     secret: false,
     defaultText: 'unset: every recipient',
-    description: 'Comma-separated numbers the send tools may message',
+    description:
+      'Comma-separated recipients (phone numbers or business-scoped user ids) the send tools may message',
   },
   {
     key: 'appSecret',
@@ -588,7 +591,8 @@ function checkServerOptions(options: MynaMcpServerOptions): {
     if (!Array.isArray(options.allowedRecipients)) {
       issues.push({
         path: ['allowedRecipients'],
-        message: 'allowedRecipients must be a list of phone numbers (MYNA_MCP_ALLOWED_RECIPIENTS)',
+        message:
+          'allowedRecipients must be a list of phone numbers and business-scoped user ids (MYNA_MCP_ALLOWED_RECIPIENTS)',
       });
     } else {
       const parsed = parseAllowList(options.allowedRecipients);

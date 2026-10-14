@@ -50,6 +50,15 @@ describe('createMynaMcpServer', () => {
     expectNoSecrets(server.info);
   });
 
+  it('counts phone numbers and business-scoped user ids together in the allow list size', async () => {
+    server = await createMynaMcpServer({
+      dryRun: true,
+      allowedRecipients: ['+1 555 000 1111', 'US.abc123', 'GB.ENT.xyz789', '15550001111'],
+      log: () => {},
+    });
+    expect(server.info.allowList).toEqual({ enabled: true, size: 3 });
+  });
+
   it('acts on the configured number in live mode, with no fake', async () => {
     const graph = await startFakeGraphApi();
     try {
@@ -228,9 +237,14 @@ describe('serverInstructions', () => {
       const dryText = serverInstructions(dry.runtime.ctx);
       expect(dryText).toContain('dry-run mode');
       expect(dryText).toContain('allow list are accepted');
+      expect(dryText).toContain('exactly one of the two');
+      expect(dryText).toContain('`recipient` (a business-scoped user id)');
+      expect(dryText).toContain('131062');
       const liveText = serverInstructions(live.runtime.ctx);
       expect(liveText).toContain('live mode');
       expect(liveText).toContain('no allow list is set');
+      expect(liveText).toContain('exactly one of the two');
+      expect(liveText).toContain('131062');
       expect(liveText).toContain('[dry run]');
       expect(liveText).toContain(graph.phoneNumberId);
     } finally {

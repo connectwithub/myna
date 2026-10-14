@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 
 describe('the dry run’s seeded templates', () => {
-  it('are hello_world, order_update and seasonal_offer, all en_US and approved', () => {
+  it('are hello_world, order_update, seasonal_offer and login_code, all en_US and approved', () => {
     expect(
       DRY_RUN_TEMPLATES.map((template) => [
         template.name,
@@ -27,11 +27,12 @@ describe('the dry run’s seeded templates', () => {
       ['hello_world', 'en_US', 'APPROVED', 'UTILITY', 'POSITIONAL'],
       ['order_update', 'en_US', 'APPROVED', 'UTILITY', 'POSITIONAL'],
       ['seasonal_offer', 'en_US', 'APPROVED', 'MARKETING', 'NAMED'],
+      ['login_code', 'en_US', 'APPROVED', 'AUTHENTICATION', 'POSITIONAL'],
     ]);
   });
 
   it('use no variables, positional variables with a quick reply, and a named variable with a URL button', () => {
-    const [hello, order, offer] = DRY_RUN_TEMPLATES.map((template) =>
+    const [hello, order, offer, login] = DRY_RUN_TEMPLATES.map((template) =>
       JSON.stringify(template.components),
     );
     expect(hello).not.toContain('{{');
@@ -40,6 +41,24 @@ describe('the dry run’s seeded templates', () => {
     expect(order).toContain('QUICK_REPLY');
     expect(offer).toContain('{{first_name}}');
     expect(offer).toContain('"type":"URL"');
+    expect(login).toContain('{{1}}');
+    expect(login).toContain('"type":"OTP"');
+    expect(login).toContain('"otp_type":"COPY_CODE"');
+  });
+
+  it('keep the first three at their indexes, with login_code appended', () => {
+    expect(DRY_RUN_TEMPLATES.map((template) => template.name)).toEqual([
+      'hello_world',
+      'order_update',
+      'seasonal_offer',
+      'login_code',
+    ]);
+    expect(DRY_RUN_TEMPLATES.map((template) => template.id)).toEqual([
+      '400000000000101',
+      '400000000000102',
+      '400000000000103',
+      '400000000000104',
+    ]);
   });
 });
 
@@ -62,6 +81,7 @@ describe('startDryRun', () => {
         'hello_world',
         'order_update',
         'seasonal_offer',
+        'login_code',
       ]);
 
       const client = new CloudApiClient(clientOptions);
@@ -130,6 +150,7 @@ describe('a server in dry-run mode', () => {
       'hello_world',
       'order_update',
       'seasonal_offer',
+      'login_code',
     ]);
   });
 

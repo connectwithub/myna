@@ -135,6 +135,7 @@ describe('myna://templates', () => {
       'hello_world',
       'order_update',
       'seasonal_offer',
+      'login_code',
     ]);
   });
 
@@ -146,7 +147,10 @@ describe('myna://templates', () => {
     expect(two.truncated).toBe(true);
     const three = await readTemplates(ctx, 3);
     expect(three.templates).toHaveLength(3);
-    expect(three.truncated).toBe(false);
+    expect(three.truncated).toBe(true);
+    const four = await readTemplates(ctx, 4);
+    expect(four.templates).toHaveLength(4);
+    expect(four.truncated).toBe(false);
   });
 
   it('stops reading when the read is cancelled', async () => {

@@ -10,6 +10,9 @@ import { MYNA_MCP_DEFAULTS } from './defaults.js';
  * The templates the dry run's business account starts with, all `en_US` and
  * `APPROVED`. `hello_world` shares its name with the sample template Meta gives
  * test numbers, so the same `send_template` call works in both modes.
+ * `login_code` is an authentication template with a copy-code button: the fake,
+ * like Meta, refuses to send it by `recipient` (error 131062), so it shows what
+ * a send to a business-scoped user id cannot do.
  */
 export const DRY_RUN_TEMPLATES: ReadonlyArray<FakeStoredTemplate> = Object.freeze([
   {
@@ -63,6 +66,18 @@ export const DRY_RUN_TEMPLATES: ReadonlyArray<FakeStoredTemplate> = Object.freez
           },
         ],
       },
+    ],
+  },
+  {
+    id: '400000000000104',
+    name: 'login_code',
+    language: 'en_US',
+    status: 'APPROVED',
+    category: 'AUTHENTICATION',
+    parameter_format: 'POSITIONAL',
+    components: [
+      { type: 'BODY', text: '{{1}} is your verification code.', add_security_recommendation: true },
+      { type: 'BUTTONS', buttons: [{ type: 'OTP', otp_type: 'COPY_CODE', text: 'Copy code' }] },
     ],
   },
 ]);

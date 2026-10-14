@@ -3,7 +3,12 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { normaliseAllowListEntry, parseAllowList, splitList } from '../src/safety/allow-list.js';
+import {
+  normaliseAllowListEntry,
+  normaliseAllowListUserId,
+  parseAllowList,
+  splitList,
+} from '../src/safety/allow-list.js';
 import {
   ConcurrencyGate,
   Deadline,
@@ -58,17 +63,18 @@ describe('the allow list', () => {
   it('folds duplicates and keeps the order', () => {
     const { allowList, issues } = parseAllowList(['15550002222', '+1 555 000 1111', '15550002222']);
     expect(issues).toEqual([]);
-    expect(allowList?.entries).toEqual(['15550002222', '15550001111']);
+    expect(allowList?.phones).toEqual(['15550002222', '15550001111']);
+    expect(allowList?.userIds).toEqual([]);
   });
 
   it('allows `to` with or without a leading +, and nothing looser', () => {
     const { allowList } = parseAllowList(['+1 (555) 000-1111']);
-    expect(allowList?.allows('15550001111')).toBe(true);
-    expect(allowList?.allows('+15550001111')).toBe(true);
-    expect(allowList?.allows(' 15550001111 ')).toBe(true);
-    expect(allowList?.allows('15550002222')).toBe(false);
-    expect(allowList?.allows('1 555 000 1111')).toBe(false);
-    expect(allowList?.allows('5550001111')).toBe(false);
+    expect(allowList?.allows({ to: '15550001111' })).toBe(true);
+    expect(allowList?.allows({ to: '+15550001111' })).toBe(true);
+    expect(allowList?.allows({ to: ' 15550001111 ' })).toBe(true);
+    expect(allowList?.allows({ to: '15550002222' })).toBe(false);
+    expect(allowList?.allows({ to: '1 555 000 1111' })).toBe(false);
+    expect(allowList?.allows({ to: '5550001111' })).toBe(false);
   });
 
   it('reports each bad entry at its index, and an empty list at the list', () => {
@@ -78,6 +84,89 @@ describe('the allow list', () => {
     ]);
     expect(parseAllowList([]).issues.map((issue) => issue.path)).toEqual([['allowedRecipients']]);
     expect(parseAllowList([], ['list']).issues.map((issue) => issue.path)).toEqual([['list']]);
+  });
+});
+
+describe('the allow list with business-scoped user ids', () => {
+  it('normalises a user id by trimming it and keeping it whole', () => {
+    expect(normaliseAllowListUserId(' US.abc123 ')).toBe('US.abc123');
+    expect(normaliseAllowListUserId('GB.ENT.xyz789')).toBe('GB.ENT.xyz789');
+    expect(normaliseAllowListUserId(`IN.${'a'.repeat(128)}`)).toBe(`IN.${'a'.repeat(128)}`);
+  });
+
+  it.each([
+    ['a lowercase country code', 'us.abc123'],
+    ['no period', 'USabc123'],
+    ['nothing after the period', 'US.'],
+    ['a character outside letters and digits', 'US.abc-123'],
+    ['more than 128 characters', `US.${'a'.repeat(129)}`],
+    ['a phone number', '15550001111'],
+    ['an empty entry', ''],
+  ])('refuses %s as a user id', (_why, entry) => {
+    expect(normaliseAllowListUserId(entry), entry).toBeUndefined();
+  });
+
+  it('parses phone and user-id entries together, trimmed, folded and in order', () => {
+    const { allowList, issues } = parseAllowList([
+      ' US.abc123 ',
+      '+1 (555) 000-1111',
+      'GB.ENT.xyz789',
+      'US.abc123',
+      '15550001111',
+    ]);
+    expect(issues).toEqual([]);
+    expect(allowList?.phones).toEqual(['15550001111']);
+    expect(allowList?.userIds).toEqual(['US.abc123', 'GB.ENT.xyz789']);
+  });
+
+  it('points at a lowercase user id by index, and never repeats an entry', () => {
+    const { allowList, issues } = parseAllowList([
+      'US.abc123',
+      'us.secretvalue',
+      '15550001111',
+      'no.good',
+    ]);
+    expect(allowList).toBeUndefined();
+    expect(issues.map((issue) => issue.path)).toEqual([
+      ['allowedRecipients', 1],
+      ['allowedRecipients', 3],
+    ]);
+    for (const issue of issues) {
+      expect(issue.message).not.toContain('secretvalue');
+      expect(issue.message).not.toContain('no.good');
+    }
+  });
+
+  it('allows `recipient` against user ids, whole and case-sensitive, and `to` against phones', () => {
+    const { allowList } = parseAllowList(['US.abc123', 'GB.ENT.xyz789', '+1 (555) 000-1111']);
+    expect(allowList?.allows({ recipient: 'US.abc123' })).toBe(true);
+    expect(allowList?.allows({ recipient: ' US.abc123 ' })).toBe(true);
+    expect(allowList?.allows({ recipient: 'GB.ENT.xyz789' })).toBe(true);
+    expect(allowList?.allows({ recipient: 'US.ABC123' })).toBe(false);
+    expect(allowList?.allows({ recipient: 'US.abc12' })).toBe(false);
+    expect(allowList?.allows({ recipient: 'GB.xyz789' })).toBe(false);
+    expect(allowList?.allows({ to: '15550001111' })).toBe(true);
+  });
+
+  it('keeps the two lists apart: a phone is not a user id, and a user id is not a phone', () => {
+    const phones = parseAllowList(['15550001111']).allowList;
+    expect(phones?.allows({ recipient: '15550001111' })).toBe(false);
+    const userIds = parseAllowList(['US.abc123']).allowList;
+    expect(userIds?.allows({ to: 'US.abc123' })).toBe(false);
+    expect(userIds?.allows({ to: '15550001111' })).toBe(false);
+  });
+
+  it('never allows a target that names neither or both', () => {
+    const { allowList } = parseAllowList(['US.abc123', '15550001111']);
+    expect(allowList?.allows({} as never)).toBe(false);
+    expect(allowList?.allows({ to: '15550001111', recipient: 'US.abc123' } as never)).toBe(false);
+  });
+
+  it('is frozen, with frozen lists', () => {
+    const { allowList } = parseAllowList(['US.abc123', '15550001111']);
+    expect(Object.isFrozen(allowList)).toBe(true);
+    expect(Object.isFrozen(allowList?.phones)).toBe(true);
+    expect(Object.isFrozen(allowList?.userIds)).toBe(true);
   });
 });
 

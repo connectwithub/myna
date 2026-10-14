@@ -150,7 +150,7 @@ describe('definitions', () => {
     expect(() => defineTool({ ...base, hints: 'loud' as HintProfile })).toThrow('hint profile');
     expect(() =>
       defineTool({ ...base, name: 'send_text', toolset: 'messages', hints: 'send', sends: true }),
-    ).toThrow('to field');
+    ).toThrow('to or recipient field');
     expect(() =>
       defineTool({
         ...base,
@@ -217,7 +217,12 @@ describe('the listed surface', () => {
       expect(byName.get(name)?.inputSchema.additionalProperties, name).toBe(false);
     }
     for (const name of SENDS) {
-      expect(byName.get(name)?.inputSchema.required, name).toContain('to');
+      const schema = byName.get(name)?.inputSchema;
+      expect(schema?.properties, name).toHaveProperty('to');
+      expect(schema?.properties, name).toHaveProperty('recipient');
+      // The JSON Schema cannot say "exactly one of"; the input schema's refinement does.
+      expect(schema?.required ?? [], name).not.toContain('to');
+      expect(schema?.required ?? [], name).not.toContain('recipient');
     }
   });
 
@@ -608,7 +613,7 @@ describe('the call pipeline', () => {
           messageStatus: 'accepted',
           response: {} as never,
         },
-        '1',
+        { to: '1' },
       ),
     ).toEqual({
       accepted: true,
