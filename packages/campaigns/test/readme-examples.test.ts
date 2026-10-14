@@ -450,7 +450,8 @@ const SCENARIOS: Readonly<Record<string, Scenario>> = {
   'sixty-seconds': {
     check({ graph, output }) {
       expect(graph.accepted).toHaveLength(3);
-      expect(graph.accepted.map((m) => payloadOf(m).to)).toEqual([
+      // Sorted: BullMQ workers send concurrently, so the order of three sends is not fixed.
+      expect(graph.accepted.map((m) => payloadOf(m).to).sort()).toEqual([
         '15550001001',
         '15550001002',
         '15550001003',
