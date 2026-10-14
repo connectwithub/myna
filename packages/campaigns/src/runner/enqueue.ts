@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto';
 import { MynaError } from '@mynakit/cloud-api';
 import { z } from 'zod';
 import { defaultRecipientKey, enqueueJobId, isRecipientKey } from '../ids.js';
-import { JOB_NAMES, sendJob } from '../internal/contracts.js';
+import { JOB_NAMES, sendJob, targetOf } from '../internal/contracts.js';
 import { isFinalAttempt, normaliseAttempts } from '../queue/attempts.js';
 import type { CampaignJob, JobResult, JobSpec } from '../queue/queue.js';
 import { CampaignIdSchema, CampaignRecipientSchema } from '../schemas.js';
@@ -80,16 +80,25 @@ export function enqueueJob(data: EnqueueJobData, attempts: number): JobSpec {
 
 /**
  * The key a recipient that failed validation is recorded under: its own key
- * when that is valid, else the default key from its `to` when that is valid,
+ * when that is valid; else, when it has no key, the default key from its `to`
+ * when that is valid, then its `recipient` when that starts like a
+ * business-scoped user id (a country code and a period) and is a valid key;
  * else a stand-in, `invalid.` and a hash of the entry, the same on every pass.
+ * A `recipient` that holds a phone number falls to the stand-in, so it cannot
+ * take the key of a valid row that sends to that number.
  */
 export function invalidRecipientKey(entry: unknown): string {
   if (typeof entry === 'object' && entry !== null) {
-    const { key, to } = entry as { key?: unknown; to?: unknown };
+    const { key, to, recipient } = entry as { key?: unknown; to?: unknown; recipient?: unknown };
     if (isRecipientKey(key)) return key;
-    if (key === undefined && typeof to === 'string') {
-      const fallback = defaultRecipientKey(to);
-      if (isRecipientKey(fallback)) return fallback;
+    if (key === undefined) {
+      if (typeof to === 'string') {
+        const fallback = defaultRecipientKey({ to });
+        if (isRecipientKey(fallback)) return fallback;
+      }
+      if (typeof recipient === 'string' && /^[A-Z]{2}\./.test(recipient)) {
+        if (isRecipientKey(recipient)) return recipient;
+      }
     }
   }
   return `invalid.${createHash('sha256').update(describe(entry)).digest('hex').slice(0, 40)}`;
@@ -346,7 +355,7 @@ async function enqueueBatch(
   for (const entry of batch) {
     const parsed = CampaignRecipientSchema.safeParse(entry);
     if (parsed.success) {
-      const key = parsed.data.key ?? defaultRecipientKey(parsed.data.to);
+      const key = parsed.data.key ?? defaultRecipientKey(targetOf(parsed.data));
       if (isRecipientKey(key)) {
         if (!valid.has(key)) valid.set(key, parsed.data);
         continue;
@@ -391,7 +400,7 @@ async function enqueueBatch(
           campaignId: data.campaignId,
           runAttempt: data.runAttempt,
           recipientKey: key,
-          to: recipient.to,
+          ...targetOf(recipient),
           header: recipient.header,
           body: recipient.body,
           buttons: recipient.buttons,

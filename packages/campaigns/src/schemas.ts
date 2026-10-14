@@ -1,4 +1,5 @@
 import {
+  BusinessScopedUserIdSchema,
   LIMITS,
   PricingSchema,
   RecipientSchema,
@@ -21,10 +22,30 @@ export const IdSchema = z
   .string()
   .regex(ID_PATTERN, 'expected 1 to 64 letters, digits, "_" or "-"');
 
-/** A recipient key: letters, digits and `._@+=-`, at most 128 characters. */
+/** A recipient key: letters, digits and `._@+=-`, at most 135 characters. */
 export const RecipientKeySchema = z
   .string()
-  .regex(RECIPIENT_KEY_PATTERN, 'expected 1 to 128 letters, digits or "._@+=-"');
+  .regex(RECIPIENT_KEY_PATTERN, 'expected 1 to 135 letters, digits or "._@+=-"');
+
+/**
+ * Exactly one of `to` and `recipient`, as cloud-api's send helpers take them.
+ * Meta takes both and sends to `to`, so a row naming both would not go where it
+ * seems to, and one naming neither goes nowhere. Either way both fields get an
+ * issue that says why, in cloud-api's words.
+ */
+export function checkSendTarget(
+  value: { to?: string | undefined; recipient?: string | undefined },
+  ctx: z.RefinementCtx,
+): void {
+  const hasTo = value.to !== undefined;
+  const hasRecipient = value.recipient !== undefined;
+  if (hasTo !== hasRecipient) return;
+  const reason = hasTo
+    ? 'expected to or recipient, not both: Meta would send to to and ignore recipient'
+    : 'expected a phone number in to or a business-scoped user id in recipient';
+  ctx.addIssue({ code: 'custom', message: reason, path: ['to'] });
+  ctx.addIssue({ code: 'custom', message: reason, path: ['recipient'] });
+}
 
 type TemplateComponents = NonNullable<TemplateMessage['template']['components']>;
 
@@ -123,22 +144,37 @@ export const CampaignInputSchema = z.strictObject({
 });
 
 /**
- * One recipient of a campaign, as an {@link Audience} yields it. Unknown fields
- * are dropped. A recipient that fails this schema is recorded `skipped`
+ * One recipient of a campaign, as an {@link Audience} yields it: a phone number
+ * in `to` or a business-scoped user id in `recipient`, exactly one. Unknown
+ * fields are dropped. A recipient that fails this schema is recorded `skipped`
  * (`invalid_recipient`) and the run goes on.
+ *
+ * The exactly-one check is a refinement, so `.pick()` and `.omit()` throw on
+ * this schema; `.shape` and `.extend()` with new fields work.
  */
-export const CampaignRecipientSchema = z.object({
-  /** Phone number in international format: digits, optionally after a `+`. */
-  to: RecipientSchema,
-  /** A stable key for the recipient. Default: the digits of `to`. A contact id keeps phone numbers out of the store. */
-  key: RecipientKeySchema.optional(),
-  /** Replaces the campaign's header value for this recipient. */
-  header: HeaderSchema.optional(),
-  /** Replaces the campaign's body values for this recipient. */
-  body: BodySchema.optional(),
-  /** Replaces the campaign's button values for this recipient. */
-  buttons: ButtonsSchema.optional(),
-});
+export const CampaignRecipientSchema = z
+  .object({
+    /** Phone number in international format: digits, optionally after a `+`. Not with `recipient`. */
+    to: RecipientSchema.optional(),
+    /**
+     * Business-scoped user id or parent BSUID, whole, as a webhook gave it. Not
+     * with `to`. Meta refuses one-tap, zero-tap and copy-code authentication
+     * templates sent this way (131062).
+     */
+    recipient: BusinessScopedUserIdSchema.optional(),
+    /**
+     * A stable key for the recipient. Default: the digits of `to`, or `recipient`
+     * whole. A contact id keeps phone numbers and user ids out of the store.
+     */
+    key: RecipientKeySchema.optional(),
+    /** Replaces the campaign's header value for this recipient. */
+    header: HeaderSchema.optional(),
+    /** Replaces the campaign's body values for this recipient. */
+    body: BodySchema.optional(),
+    /** Replaces the campaign's button values for this recipient. */
+    buttons: ButtonsSchema.optional(),
+  })
+  .superRefine(checkSendTarget);
 
 /**
  * A message status for {@link CampaignRunner.applyStatus}, taken from a status

@@ -58,8 +58,8 @@ export interface MainOptions {
   readonly log?: (line: string) => void;
 }
 
-/** Recipient `i`: `to` is `1555000` and `i` padded to four digits, and the key is `c{i}`. */
-function recipient(i: number): CampaignRecipient {
+/** Recipient `i`, by phone: `to` is `1555000` and `i` padded to four digits, and the key is `c{i}`. */
+function recipient(i: number): { to: string; key: string } {
   return { to: `1555000${String(i).padStart(4, '0')}`, key: `c${i}` };
 }
 
@@ -89,7 +89,7 @@ export async function main(options: MainOptions = {}): Promise<Summary> {
   );
   graph.failNext({ kind: 'drop-connection' }, { when: sentTo(recipient(DROPPED).to) });
 
-  const audience = Array.from({ length: recipients }, (_, i) => recipient(i));
+  const audience: CampaignRecipient[] = Array.from({ length: recipients }, (_, i) => recipient(i));
   let charged = 0;
   let released = 0;
 

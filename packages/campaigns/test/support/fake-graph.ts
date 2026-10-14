@@ -12,8 +12,10 @@ export type { FakeGraphApi };
 
 /** The parts of an accepted template send that campaign tests look at. */
 export interface SentPayload {
-  /** The recipient. */
-  readonly to: string;
+  /** The recipient's phone number, for a send by phone. */
+  readonly to?: string;
+  /** The recipient's business-scoped user id, for a send by user id. */
+  readonly recipient?: string;
   /** The callback data the send carried. */
   readonly biz_opaque_callback_data?: string;
   /** The template part of the message. */
@@ -47,14 +49,22 @@ export function payloadOf(
   return (value ?? {}) as SentPayload;
 }
 
-/** A `failNext` predicate that matches send requests to `to`. */
-export function sentTo(to: string): (request: RecordedRequest) => boolean {
-  return (request) => (request.body as { to?: unknown } | undefined)?.to === to;
+/** The `to` or `recipient` a send names, whichever it has. */
+export function targetOfPayload(payload: SentPayload): string | undefined {
+  return payload.to ?? payload.recipient;
 }
 
-/** The recipients of every accepted send, in order, duplicates included. */
-export function acceptedTo(graph: FakeGraphApi): string[] {
-  return graph.accepted.map((m) => payloadOf(m).to);
+/** A `failNext` predicate that matches send requests to `target`, a phone number or user id. */
+export function sentTo(target: string): (request: RecordedRequest) => boolean {
+  return (request) => {
+    const body = request.body as { to?: unknown; recipient?: unknown } | undefined;
+    return body?.to === target || body?.recipient === target;
+  };
+}
+
+/** The recipients (`to` or `recipient`) of every accepted send, in order, duplicates included. */
+export function acceptedTo(graph: FakeGraphApi): Array<string | undefined> {
+  return graph.accepted.map((m) => targetOfPayload(payloadOf(m)));
 }
 
 /** How many different values a list holds. */
@@ -62,13 +72,13 @@ export function distinctCount(values: ReadonlyArray<unknown>): number {
   return new Set(values).size;
 }
 
-/** Every request made for `to`, accepted or not. */
-export function requestsTo(graph: FakeGraphApi, to: string): RecordedRequest[] {
-  return graph.requests.filter(sentTo(to));
+/** Every request made for `target`, a phone number or user id, accepted or not. */
+export function requestsTo(graph: FakeGraphApi, target: string): RecordedRequest[] {
+  return graph.requests.filter(sentTo(target));
 }
 
-/** The callback data of the first accepted send to `to`. */
-export function callbackDataFor(graph: FakeGraphApi, to: string): string | undefined {
-  const sent = graph.accepted.find((m) => payloadOf(m).to === to);
+/** The callback data of the first accepted send to `target`, a phone number or user id. */
+export function callbackDataFor(graph: FakeGraphApi, target: string): string | undefined {
+  const sent = graph.accepted.find((m) => targetOfPayload(payloadOf(m)) === target);
   return sent ? payloadOf(sent).biz_opaque_callback_data : undefined;
 }

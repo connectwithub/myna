@@ -1,4 +1,4 @@
-import { LIMITS } from '@mynakit/cloud-api';
+import { BusinessScopedUserIdSchema, LIMITS } from '@mynakit/cloud-api';
 import { describe, expect, it } from 'vitest';
 import {
   defaultRecipientKey,
@@ -17,11 +17,15 @@ import {
 } from '../src/ids.js';
 
 const LONGEST_ID = 'C'.repeat(64);
-const LONGEST_KEY = `${'k'.repeat(120)}.@+=-_A9`;
+const LONGEST_KEY = `${'k'.repeat(127)}.@+=-_A9`;
+/** The longest business-scoped user id: a country code, a period and 128 letters and digits. */
+const LONGEST_USER_ID = `US.${'a1'.repeat(64)}`;
+/** The longest parent BSUID: `ENT.` after the period. */
+const LONGEST_PARENT_USER_ID = `US.ENT.${'b2'.repeat(64)}`;
 
 describe('ids and keys', () => {
   it('accepts ids and keys in their alphabets and lengths only', () => {
-    expect(LONGEST_KEY).toHaveLength(128);
+    expect(LONGEST_KEY).toHaveLength(135);
     expect(isId(LONGEST_ID)).toBe(true);
     expect(isCampaignId('spring-sale_2026')).toBe(true);
     expect(isRecipientKey(LONGEST_KEY)).toBe(true);
@@ -43,7 +47,34 @@ describe('ids and keys', () => {
   });
 
   it('keys a recipient by the digits of its number by default', () => {
-    expect(defaultRecipientKey('+1 (555) 000-1234')).toBe('15550001234');
+    expect(defaultRecipientKey({ to: '+1 (555) 000-1234' })).toBe('15550001234');
+    expect(defaultRecipientKey({ to: '+15550001234' })).toBe('15550001234');
+  });
+
+  it('keys a recipient by its business-scoped user id, whole, by default', () => {
+    expect(defaultRecipientKey({ recipient: 'US.abc123' })).toBe('US.abc123');
+    expect(defaultRecipientKey({ recipient: 'US.ENT.abc123' })).toBe('US.ENT.abc123');
+  });
+
+  it('fits the longest user id and parent BSUID in a key as they are', () => {
+    expect(LONGEST_USER_ID).toHaveLength(131);
+    expect(LONGEST_PARENT_USER_ID).toHaveLength(135);
+    for (const id of [LONGEST_USER_ID, LONGEST_PARENT_USER_ID]) {
+      expect(BusinessScopedUserIdSchema.safeParse(id).success, id).toBe(true);
+      const key = defaultRecipientKey({ recipient: id });
+      expect(key).toBe(id);
+      expect(isRecipientKey(key)).toBe(true);
+      expect(sendJobId({ campaignId: 'c1', runAttempt: 1, recipientKey: key })).toBe(
+        `s|c1|1|${id}`,
+      );
+    }
+  });
+
+  it('never gives a user id the key of a phone number', () => {
+    // A phone key is digits only; a user id starts with a country code and a period.
+    expect(defaultRecipientKey({ recipient: 'US.15550001234' })).not.toBe(
+      defaultRecipientKey({ to: '15550001234' }),
+    );
   });
 });
 
@@ -75,7 +106,7 @@ describe('callback data', () => {
     const ref = { campaignId: LONGEST_ID, runAttempt: MAX_RUN_ATTEMPT, recipientKey: LONGEST_KEY };
     const data = encodeCallbackData(ref);
     expect(data).toHaveLength(MAX_CALLBACK_DATA_LENGTH);
-    expect(MAX_CALLBACK_DATA_LENGTH).toBe(208);
+    expect(MAX_CALLBACK_DATA_LENGTH).toBe(215);
     expect(data.length).toBeLessThanOrEqual(LIMITS.callbackData);
     expect(parseCallbackData(data)).toEqual(ref);
     expect(
@@ -87,6 +118,13 @@ describe('callback data', () => {
       runAttempt: 1,
       recipientKey: 'r7',
     });
+  });
+
+  it('carries a parent BSUID key and reads it back', () => {
+    const ref = { campaignId: 'c1', runAttempt: 1, recipientKey: LONGEST_PARENT_USER_ID };
+    const data = encodeCallbackData(ref);
+    expect(data).toBe(`mc1|c1|1|${LONGEST_PARENT_USER_ID}`);
+    expect(parseCallbackData(data)).toEqual(ref);
   });
 
   it.each([

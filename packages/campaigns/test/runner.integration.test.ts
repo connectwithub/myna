@@ -14,7 +14,6 @@ import {
   BullMqCampaignQueue,
   type Campaign,
   type CampaignErrorEvent,
-  type CampaignRecipient,
   CampaignRunner,
   type ProgressEvent,
   type RecipientOutcomeEvent,
@@ -33,7 +32,7 @@ import {
   sentTo,
   startGraph,
 } from './support/fake-graph.js';
-import { type Harness, recipients, startHarness } from './support/harness.js';
+import { type Harness, type PhoneRow, recipients, startHarness } from './support/harness.js';
 import { describeWithRedis, useRedisScope } from './support/redis.js';
 import { waitFor } from './support/time.js';
 
@@ -106,7 +105,7 @@ describe('CampaignRunner with its real parts', () => {
       const done = await waitForStatus(runner, 'c1', 'completed');
       expect(done.counters).toMatchObject({ queued: 10, sent: 10, failed: 0 });
       const requests = harness.graph.requests.length;
-      const x = list[4] as CampaignRecipient;
+      const x = list[4] as PhoneRow;
 
       const result = await runner.applyStatus(
         statusFor(harness.graph, x.to, 'failed', {
@@ -133,7 +132,7 @@ describe('CampaignRunner with its real parts', () => {
     it('halts a running run on a failed 132015 for a send Meta held for quality assessment', async () => {
       harness = await startHarness({ throughput: 20, concurrency: 2 });
       const list = recipients(100);
-      const x = list[2] as CampaignRecipient;
+      const x = list[2] as PhoneRow;
       harness.setAudience('c1', list);
       const outcomes: RecipientOutcomeEvent[] = [];
       const runner = harness.createRunner({
@@ -171,7 +170,7 @@ describe('CampaignRunner with its real parts', () => {
     it('fails only the recipient on a failed status whose code does not halt', async () => {
       harness = await startHarness({ throughput: 20, concurrency: 2 });
       const list = recipients(60);
-      const x = list[1] as CampaignRecipient;
+      const x = list[1] as PhoneRow;
       harness.setAudience('c1', list);
       const runner = harness.createRunner();
       await runner.run();
@@ -194,12 +193,12 @@ describe('CampaignRunner with its real parts', () => {
       harness = await startHarness();
       const list = recipients(10);
       const [r0, r1, r2, r3, , r5] = list as [
-        CampaignRecipient,
-        CampaignRecipient,
-        CampaignRecipient,
-        CampaignRecipient,
-        CampaignRecipient,
-        CampaignRecipient,
+        PhoneRow,
+        PhoneRow,
+        PhoneRow,
+        PhoneRow,
+        PhoneRow,
+        PhoneRow,
       ];
       harness.graph.failNext(
         { kind: 'meta-error', status: 400, code: 131_026 },
@@ -371,7 +370,7 @@ describeWithRedis('CampaignRunner on Redis and BullMQ, with its real parts', () 
     const graph = await startGraph();
     close.push(() => graph.close());
     const list = recipients(20);
-    const x = list[6] as CampaignRecipient;
+    const x = list[6] as PhoneRow;
     graph.failNext(
       { kind: 'meta-error', status: 500, code: 131_000, message: 'Something went wrong' },
       { when: sentTo(x.to), times: 10 },

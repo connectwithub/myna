@@ -16,6 +16,7 @@ import {
   type SendJobDataSchema,
   sendJob,
   sendTemplateInput,
+  targetOf,
 } from '../src/internal/contracts.js';
 
 const data: SendJobData = {
@@ -23,6 +24,14 @@ const data: SendJobData = {
   runAttempt: 1,
   recipientKey: 'r7',
   to: '15550000007',
+};
+
+/** A job for a recipient known only by a business-scoped user id, keyed by that id. */
+const byUserId: SendJobData = {
+  campaignId: 'c1',
+  runAttempt: 1,
+  recipientKey: 'US.abc123',
+  recipient: 'US.abc123',
 };
 
 describe('send jobs', () => {
@@ -43,6 +52,57 @@ describe('send jobs', () => {
     expect(parseSendJobData({ campaignId: 'c1' })).toBeUndefined();
     expect(parseSendJobData(null)).toBeUndefined();
     expectTypeOf<z.output<typeof SendJobDataSchema>>().toMatchTypeOf<SendJobData>();
+  });
+
+  it('carries the user id of a recipient by user id, and no to', () => {
+    const job = sendJob({ ...byUserId, recipientKey: 'contact-9' }, 3);
+    expect(job).toEqual({
+      id: 's|c1|1|contact-9',
+      name: JOB_NAMES.send,
+      data: { campaignId: 'c1', runAttempt: 1, recipientKey: 'contact-9', recipient: 'US.abc123' },
+      attempts: 3,
+    });
+    expect(job.data).not.toHaveProperty('to');
+    expect(sendJob(data, 1).data).not.toHaveProperty('recipient');
+  });
+
+  it('round-trips both kinds of target through the job data schema', () => {
+    for (const job of [data, byUserId]) {
+      expect(parseSendJobData(sendJob(job, 1).data)).toEqual(job);
+    }
+  });
+
+  it('refuses job data with neither or both of to and recipient', () => {
+    const { to: _to, ...neither } = data;
+    expect(parseSendJobData(neither)).toBeUndefined();
+    expect(parseSendJobData({ ...data, recipient: 'US.abc123' })).toBeUndefined();
+    expect(() => sendJob(neither, 1)).toThrow(ValidationError);
+    expect(() => sendJob({ ...data, recipient: 'US.abc123' }, 1)).toThrow(ValidationError);
+  });
+});
+
+describe('targetOf', () => {
+  it('gives the one target a value holds, and nothing else', () => {
+    expect(targetOf({ to: '15550000007' })).toEqual({ to: '15550000007' });
+    expect(targetOf({ recipient: 'US.abc123' })).toEqual({ recipient: 'US.abc123' });
+    expect(targetOf({ to: '15550000007', recipient: undefined })).toEqual({ to: '15550000007' });
+    expect(Object.keys(targetOf({ recipient: 'US.abc123', to: undefined }))).toEqual(['recipient']);
+  });
+
+  it('throws on neither and on both, naming both fields', () => {
+    for (const value of [{}, { to: '15550000007', recipient: 'US.abc123' }]) {
+      let caught: unknown;
+      try {
+        targetOf(value);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(ValidationError);
+      expect((caught as ValidationError).issues.map((i) => i.path)).toEqual([
+        ['to'],
+        ['recipient'],
+      ]);
+    }
   });
 });
 
@@ -68,6 +128,24 @@ describe('sendTemplateInput', () => {
       header: { type: 'text', text: 'Hi' },
       body: ['Ada'],
     });
+  });
+
+  it('sends to exactly the target of the job: a user id job names recipient and no to', () => {
+    const input = sendTemplateInput({ template }, byUserId);
+    expect(input).toEqual({
+      recipient: 'US.abc123',
+      name: 'offer',
+      language: 'en_US',
+      callbackData: 'mc1|c1|1|US.abc123',
+      header: { type: 'text', text: 'Hi' },
+      body: ['Myna'],
+      buttons: undefined,
+    });
+    expect(input).not.toHaveProperty('to');
+    expect(sendTemplateInput({ template }, data)).not.toHaveProperty('recipient');
+    expect(() => sendTemplateInput({ template }, { ...data, recipient: 'US.abc123' })).toThrow(
+      ValidationError,
+    );
   });
 
   it('sends a components template as given, and refuses recipient values for it', () => {

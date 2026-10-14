@@ -1,11 +1,14 @@
-import type { CloudApiClientOptions, ErrorCategory, Pricing } from '@mynakit/cloud-api';
+import type {
+  CloudApiClientOptions,
+  ErrorCategory,
+  Pricing,
+  SendTarget,
+  TemplateButtonInput,
+  TemplateHeaderInput,
+} from '@mynakit/cloud-api';
 import type { z } from 'zod';
 import type { CampaignQueue } from './queue/queue.js';
-import type {
-  CampaignInputSchema,
-  CampaignRecipientSchema,
-  StatusUpdateSchema,
-} from './schemas.js';
+import type { CampaignInputSchema, StatusUpdateSchema } from './schemas.js';
 import type { CampaignStore } from './store/store.js';
 
 // ---------------------------------------------------------------------------
@@ -30,12 +33,25 @@ export type CampaignInput = z.input<typeof CampaignInputSchema>;
 export type CampaignTemplate = z.output<typeof CampaignInputSchema>['template'];
 
 /**
- * One recipient: `to`, an optional `key` (default: the digits of `to`), and
- * optional `header`, `body` and `buttons` values that replace the campaign's.
+ * One recipient: a phone number in `to` or a business-scoped user id in
+ * `recipient`, exactly one (cloud-api's `SendTarget`), an optional `key`
+ * (default: the digits of `to`, or `recipient` whole), and optional `header`,
+ * `body` and `buttons` values that replace the campaign's.
  *
- * @useDeclaredType
+ * When both the phone number and the user id are known, send by phone: it
+ * keeps the user inside Meta's 30-day window, so later webhooks keep carrying
+ * the number. Give a contact id as `key` either way.
  */
-export type CampaignRecipient = z.input<typeof CampaignRecipientSchema>;
+export type CampaignRecipient = SendTarget & {
+  /** A stable key for the recipient. Default: the digits of `to`, or `recipient` whole. */
+  key?: string | undefined;
+  /** Replaces the campaign's header value for this recipient. */
+  header?: TemplateHeaderInput | undefined;
+  /** Replaces the campaign's body values: a list in order, or an object keyed by name. */
+  body?: string[] | Record<string, string> | undefined;
+  /** Replaces the campaign's button values for this recipient. */
+  buttons?: TemplateButtonInput[] | undefined;
+};
 
 /**
  * The recipients of a campaign: how many there are, and the recipients

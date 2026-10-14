@@ -3,17 +3,22 @@
  * callback data every campaign send carries, bucket keys and Redis keys.
  *
  * Campaign and tenant ids match `[A-Za-z0-9_-]{1,64}` and recipient keys match
- * `[A-Za-z0-9._@+=-]{1,128}`. Neither alphabet has `:`, which BullMQ forbids in
+ * `[A-Za-z0-9._@+=-]{1,135}`. Neither alphabet has `:`, which BullMQ forbids in
  * job ids, `|`, which separates the parts of every string built here, or any
  * character that has a meaning in a Redis key pattern (`*`, `?`, `[`, `]`, `\`).
  * So a key pattern built from a checked id can only match that id's keys.
  */
+import type { SendTarget } from '@mynakit/cloud-api';
 
 /** Campaign ids and tenant ids: letters, digits, `_` and `-`, 1 to 64 characters. */
 export const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** Recipient keys: letters, digits and `.`, `_`, `@`, `+`, `=`, `-`, 1 to 128 characters. */
-export const RECIPIENT_KEY_PATTERN = /^[A-Za-z0-9._@+=-]{1,128}$/;
+/**
+ * Recipient keys: letters, digits and `.`, `_`, `@`, `+`, `=`, `-`, 1 to 135
+ * characters, so a business-scoped user id (at most 131 characters, 135 for a
+ * parent BSUID) is a key as it is.
+ */
+export const RECIPIENT_KEY_PATTERN = /^[A-Za-z0-9._@+=-]{1,135}$/;
 
 /**
  * Words a campaign id cannot be, because the shared Redis keys use them as the
@@ -36,7 +41,7 @@ export const CALLBACK_DATA_TAG = 'mc1';
 
 /** The longest callback data Myna writes: tag, longest id, ten-digit attempt, longest key. */
 export const MAX_CALLBACK_DATA_LENGTH =
-  CALLBACK_DATA_TAG.length + 3 + 64 + String(MAX_RUN_ATTEMPT).length + 128;
+  CALLBACK_DATA_TAG.length + 3 + 64 + String(MAX_RUN_ATTEMPT).length + 135;
 
 /** The default prefix of every Redis key Myna's campaign store and bucket write. */
 export const DEFAULT_KEY_PREFIX = 'myna:campaigns';
@@ -75,10 +80,12 @@ export function isCount(value: unknown): value is number {
 
 /**
  * The key a recipient gets when it has none: the digits of `to`, so
- * `+1 555 000 1234` and `15550001234` are the same recipient.
+ * `+15550001234` and `15550001234` are the same recipient, or the
+ * business-scoped user id in `recipient`, whole. The two cannot collide: a user
+ * id starts with a country code and a period, and a phone key is digits only.
  */
-export function defaultRecipientKey(to: string): string {
-  return to.replace(/\D/g, '');
+export function defaultRecipientKey(target: SendTarget): string {
+  return target.to !== undefined ? target.to.replace(/\D/g, '') : target.recipient;
 }
 
 /**

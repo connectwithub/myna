@@ -117,6 +117,28 @@ describe('invalidRecipientKey', () => {
     expect(invalidRecipientKey(null)).toMatch(/^invalid\./);
     expect(invalidRecipientKey({ to: 'x' })).not.toBe(invalidRecipientKey({ to: 'y' }));
   });
+
+  it('falls back to a recipient that looks like a user id, after the digits of to', () => {
+    const body = 7;
+    expect(invalidRecipientKey({ recipient: 'nope', key: 'k2' })).toBe('k2');
+    expect(invalidRecipientKey({ recipient: 'US.abc123', body })).toBe('US.abc123');
+    expect(invalidRecipientKey({ recipient: 'US.ENT.abc123', body })).toBe('US.ENT.abc123');
+    // Both fields: the digits of to come first, then the user id.
+    expect(invalidRecipientKey({ to: '+15550001234', recipient: 'US.abc123' })).toBe('15550001234');
+    expect(invalidRecipientKey({ to: 'x', recipient: 'US.abc123' })).toBe('US.abc123');
+  });
+
+  it('gives a recipient that does not look like a user id the stand-in', () => {
+    for (const recipient of ['15550001234', '+15550001234', 'us.abc123', 'US.abc 123', 'US.a|b']) {
+      const key = invalidRecipientKey({ recipient });
+      expect(key, recipient).toMatch(/^invalid\.[0-9a-f]{40}$/);
+      expect(invalidRecipientKey({ recipient })).toBe(key);
+    }
+    // A recipient holding a phone number never takes the key of that number's valid row.
+    expect(invalidRecipientKey({ recipient: '15550001234' })).not.toBe('15550001234');
+    // A key that is given but not valid rules out every fallback.
+    expect(invalidRecipientKey({ recipient: 'US.abc123', key: 'has space' })).toMatch(/^invalid\./);
+  });
 });
 
 describe('audiences in a run', () => {
@@ -172,17 +194,20 @@ describe('audiences in a run', () => {
         { to: '15559990001', key: 'dup' },
         ...recipients(3),
         { to: '15559990002', key: 'dup' },
-        { to: '+1 555 999 0003' },
+        { to: '+15559990003' },
         { to: '15559990003' },
+        { recipient: 'US.dup1' },
+        { recipient: 'US.dup1', body: ['again'] },
       ]),
     });
     await runner.create(harness.campaign('c1'));
     const done = await waitForStatus(runner, 'c1', 'completed');
-    expect(done.counters).toMatchObject({ queued: 5, sent: 5 });
+    expect(done.counters).toMatchObject({ queued: 6, sent: 6, skipped: 0 });
     expect(acceptedTo(harness.graph)).toContain('15559990001');
     expect(acceptedTo(harness.graph)).not.toContain('15559990002');
-    expect(acceptedTo(harness.graph).filter((to) => to === '15559990003')).toHaveLength(1);
-    expect(harness.graph.accepted).toHaveLength(5);
+    expect(acceptedTo(harness.graph).filter((to) => to === '+15559990003')).toHaveLength(1);
+    expect(acceptedTo(harness.graph).filter((id) => id === 'US.dup1')).toHaveLength(1);
+    expect(harness.graph.accepted).toHaveLength(6);
   });
 
   it('records invalid recipients skipped and completes the run', async () => {

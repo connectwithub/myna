@@ -8,7 +8,12 @@ import { type FakeGraphApi, startFakeGraphApi } from '@mynakit/cloud-api/testing
 import * as ioredis from 'ioredis';
 import ts from 'typescript';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { encodeCallbackData, numberBucketKey, sendJobId } from '../src/ids.js';
+import {
+  encodeCallbackData,
+  numberBucketKey,
+  RECIPIENT_KEY_PATTERN,
+  sendJobId,
+} from '../src/ids.js';
 import * as campaigns from '../src/index.js';
 import { describeWithRedis, openRedisScope, type RedisScope, redisUrl } from './support/redis.js';
 
@@ -91,18 +96,22 @@ function sharedNamesOf(code: string): SharedName[] {
 // ---------------------------------------------------------------------------
 
 /** Recipient `i`: `to` is `1555000` and `i` padded to four digits, and the key is `c{i}`. */
-function contact(i: number): campaigns.CampaignRecipient {
+function contact(i: number): { to: string; key: string } {
   return { to: `1555000${String(i).padStart(4, '0')}`, key: `c${i}` };
 }
 const CONTACTS = Array.from({ length: 12 }, (_, i) => contact(i));
 
-/** A `failNext` predicate that matches the send to one recipient. */
-function sentTo(to: string): (request: testing.RecordedRequest) => boolean {
-  return (request) => (request.body as { to?: unknown } | undefined)?.to === to;
+/** A `failNext` predicate that matches the send to one recipient, by `to` or `recipient`. */
+function sentTo(target: string): (request: testing.RecordedRequest) => boolean {
+  return (request) => {
+    const body = request.body as { to?: unknown; recipient?: unknown } | undefined;
+    return body?.to === target || body?.recipient === target;
+  };
 }
 
 interface SentPayload {
   to?: string;
+  recipient?: string;
   biz_opaque_callback_data?: string;
 }
 const payloadOf = (message: testing.AcceptedMessage) => message.payload as SentPayload;
@@ -580,7 +589,12 @@ const SCENARIOS: Readonly<Record<string, Scenario>> = {
 
   audiences: {
     check({ output }) {
-      expect(output).toEqual(['ana ["Ana"]', 'ben ["Ben"]']);
+      // A phone number when the contact has one, else the business-scoped user id.
+      expect(output).toEqual([
+        'ana +15550001001 ["Ana"]',
+        'ben +15550001002 ["Ben"]',
+        'chloe US.5d7e9a04 ["Chloe"]',
+      ]);
     },
   },
 
@@ -809,7 +823,8 @@ describe('README', () => {
     expect(markdown).toContain('`number:{phoneNumberId}`');
     expect(numberBucketKey('1000')).toBe('number:1000');
     expect(markdown).toContain('[A-Za-z0-9_-]{1,64}');
-    expect(markdown).toContain('[A-Za-z0-9._@+=-]{1,128}');
+    expect(markdown).toContain('[A-Za-z0-9._@+=-]{1,135}');
+    expect(RECIPIENT_KEY_PATTERN.source).toBe('^[A-Za-z0-9._@+=-]{1,135}$');
   });
 
   it('type-checks every example against the package', { timeout: 120_000 }, () => {

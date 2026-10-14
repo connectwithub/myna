@@ -10,6 +10,7 @@
 import type {
   CloudApiClient,
   Pricing,
+  SendTarget,
   SendTemplateInput,
   TemplateButtonInput,
   TemplateHeaderInput,
@@ -20,7 +21,12 @@ import { DEFAULT_RUNNER_OPTIONS } from '../defaults.js';
 import { encodeCallbackData, sendJobId } from '../ids.js';
 import type { AttemptCounts } from '../queue/attempts.js';
 import type { JobResult, JobSpec } from '../queue/queue.js';
-import { CampaignIdSchema, CampaignRecipientSchema, RecipientKeySchema } from '../schemas.js';
+import {
+  CampaignIdSchema,
+  CampaignRecipientSchema,
+  checkSendTarget,
+  RecipientKeySchema,
+} from '../schemas.js';
 import type { CampaignStore, ClaimResult } from '../store/store.js';
 import type {
   Campaign,
@@ -46,23 +52,30 @@ import type {
 /** The names of the runner's jobs. */
 export const JOB_NAMES = { send: 'send', enqueue: 'enqueue', tick: 'tick' } as const;
 
-/** The data of a send job: the recipient and its template values. Never a token. */
-export const SendJobDataSchema = z.object({
-  /** The campaign id. */
-  campaignId: CampaignIdSchema,
-  /** The run attempt. */
-  runAttempt: z.number().int().min(1),
-  /** The recipient key. */
-  recipientKey: RecipientKeySchema,
-  /** The phone number to send to. */
-  to: z.string().min(1),
-  /** The recipient's header value, replacing the campaign's. */
-  header: CampaignRecipientSchema.shape.header,
-  /** The recipient's body values, replacing the campaign's. */
-  body: CampaignRecipientSchema.shape.body,
-  /** The recipient's button values, replacing the campaign's. */
-  buttons: CampaignRecipientSchema.shape.buttons,
-});
+/**
+ * The data of a send job: the recipient, by exactly one of `to` and
+ * `recipient`, and its template values. Never a token.
+ */
+export const SendJobDataSchema = z
+  .object({
+    /** The campaign id. */
+    campaignId: CampaignIdSchema,
+    /** The run attempt. */
+    runAttempt: z.number().int().min(1),
+    /** The recipient key. */
+    recipientKey: RecipientKeySchema,
+    /** The phone number to send to. Not with `recipient`. */
+    to: z.string().min(1).optional(),
+    /** The business-scoped user id to send to. Not with `to`. */
+    recipient: z.string().min(1).optional(),
+    /** The recipient's header value, replacing the campaign's. */
+    header: CampaignRecipientSchema.shape.header,
+    /** The recipient's body values, replacing the campaign's. */
+    body: CampaignRecipientSchema.shape.body,
+    /** The recipient's button values, replacing the campaign's. */
+    buttons: CampaignRecipientSchema.shape.buttons,
+  })
+  .superRefine(checkSendTarget);
 
 /** The data of a send job. */
 export interface SendJobData {
@@ -72,14 +85,41 @@ export interface SendJobData {
   readonly runAttempt: number;
   /** The recipient key. */
   readonly recipientKey: string;
-  /** The phone number to send to. */
-  readonly to: string;
+  /** The phone number to send to. Exactly one of `to` and `recipient`; see {@link targetOf}. */
+  readonly to?: string | undefined;
+  /** The business-scoped user id to send to. Exactly one of `to` and `recipient`. */
+  readonly recipient?: string | undefined;
   /** The recipient's header value, replacing the campaign's. */
   readonly header?: TemplateHeaderInput | undefined;
   /** The recipient's body values, replacing the campaign's. */
   readonly body?: ReadonlyArray<string> | Readonly<Record<string, string>> | undefined;
   /** The recipient's button values, replacing the campaign's. */
   readonly buttons?: ReadonlyArray<TemplateButtonInput> | undefined;
+}
+
+/**
+ * The send target of a recipient or a job: `{ to }` or `{ recipient }`,
+ * whichever it holds. Rows and job data are checked for exactly one before they
+ * get here, so the throw is a guard.
+ *
+ * @throws {ValidationError} when the value holds both or neither, with an
+ *   issue on each field.
+ */
+export function targetOf(value: {
+  readonly to?: string | undefined;
+  readonly recipient?: string | undefined;
+}): SendTarget {
+  const { to, recipient } = value;
+  if (to !== undefined && recipient === undefined) return { to };
+  if (recipient !== undefined && to === undefined) return { recipient };
+  const message =
+    to === undefined
+      ? 'expected a phone number in to or a business-scoped user id in recipient'
+      : 'expected to or recipient, not both: Meta would send to to and ignore recipient';
+  throw new ValidationError('A recipient needs exactly one of to and recipient', [
+    { path: ['to'], message },
+    { path: ['recipient'], message },
+  ]);
 }
 
 /** Read a send job's data, or `undefined` when it is not a send job's. */
@@ -99,7 +139,7 @@ export function sendJob(data: SendJobData, attempts: number): JobSpec {
     campaignId: data.campaignId,
     runAttempt: data.runAttempt,
     recipientKey: data.recipientKey,
-    to: data.to,
+    ...targetOf(data),
   };
   if (data.header !== undefined) jobData.header = data.header;
   if (data.body !== undefined) jobData.body = data.body;
@@ -113,7 +153,8 @@ export function sendJob(data: SendJobData, attempts: number): JobSpec {
  * callback data that names the recipient.
  *
  * @throws {ValidationError} when the recipient has values but the campaign
- *   sends Meta's `components` array, which they cannot be merged into.
+ *   sends Meta's `components` array, which they cannot be merged into, or when
+ *   the job does not hold exactly one of `to` and `recipient`.
  */
 export function sendTemplateInput(
   campaign: Pick<Campaign, 'template'>,
@@ -125,7 +166,12 @@ export function sendTemplateInput(
     runAttempt: job.runAttempt,
     recipientKey: job.recipientKey,
   });
-  const base = { to: job.to, name: template.name, language: template.language, callbackData };
+  const base = {
+    ...targetOf(job),
+    name: template.name,
+    language: template.language,
+    callbackData,
+  };
   if (template.components !== undefined) {
     const values = (['header', 'body', 'buttons'] as const).filter((f) => job[f] !== undefined);
     if (values.length > 0) {

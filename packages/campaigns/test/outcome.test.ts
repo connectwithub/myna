@@ -74,9 +74,21 @@ describe('classifyOutcome', () => {
         false,
       ],
       ['131026 (recipient)', metaError(131_026), 'fail-recipient', false],
+      [
+        "131030 (recipient, not on a test number's list)",
+        metaError(131_030),
+        'fail-recipient',
+        false,
+      ],
       ['131047 (recipient)', metaError(131_047), 'fail-recipient', false],
       ['131049 (recipient)', metaError(131_049), 'fail-recipient', false],
       ['131050 (recipient)', metaError(131_050), 'fail-recipient', false],
+      [
+        '131062 (recipient, an authentication template sent by user id)',
+        metaError(131_062),
+        'fail-recipient',
+        false,
+      ],
       ['131000 (transient)', metaError(131_000, { httpStatus: 500 }), 'retry', false],
       ['133004 (transient)', metaError(133_004, { httpStatus: 503 }), 'retry', false],
       ['131009 (permanent)', metaError(131_009), 'fail-recipient', true],
@@ -87,6 +99,18 @@ describe('classifyOutcome', () => {
       const decision = classifyOutcome(error);
       expect(decision).toMatchObject({ action, breaker, category: error.category });
     });
+  });
+
+  it('keeps 131030 and 131062 out of the code table, so they follow the recipient category', () => {
+    for (const code of [131_030, 131_062]) {
+      expect(Object.keys(DEFAULT_CODE_ACTIONS)).not.toContain(String(code));
+      expect(classifyOutcome(metaError(code))).toMatchObject({
+        action: 'fail-recipient',
+        breaker: false,
+        category: 'recipient',
+        code,
+      });
+    }
   });
 
   it('counts only template and permanent failures, and invalid values, toward the breaker', () => {

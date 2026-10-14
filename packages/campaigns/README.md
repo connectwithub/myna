@@ -29,7 +29,8 @@ const redis = new Redis(process.env.REDIS_URL!, { maxRetriesPerRequest: null });
 const bucket = new RedisTokenBucket({ connection: redis });
 
 // A real resolver reads your database. Use a contact id as the key: the default key is
-// the digits of the phone number, and keys are what the store keeps.
+// the digits of the phone number, or the whole business-scoped user id, and keys are
+// what the store keeps.
 const contacts: CampaignRecipient[] = [
   { to: '15550001001', key: 'ana' },
   { to: '15550001002', key: 'ben' },
@@ -102,7 +103,7 @@ The run is `completed` when the pass has finished and every recipient is `sent`,
 
 `runAttempt` goes up by one each time a run starts, and never otherwise. Today a finished campaign cannot be run again, so it is 1 throughout, but every record, job id and callback data carries it. `pass` goes up by one on each `resume`.
 
-Jobs have deterministic ids: `s|{campaignId}|{runAttempt}|{recipientKey}` for a send and `e|{campaignId}|{runAttempt}|{pass}` for an enqueuer. Campaign and tenant ids match `[A-Za-z0-9_-]{1,64}` and recipient keys match `[A-Za-z0-9._@+=-]{1,128}`, so an id never contains `:`, which BullMQ forbids. BullMQ ignores an add whose id is still waiting or running, and jobs are removed as soon as they end, whether they succeeded or not, so an id blocks a duplicate only while its job is alive.
+Jobs have deterministic ids: `s|{campaignId}|{runAttempt}|{recipientKey}` for a send and `e|{campaignId}|{runAttempt}|{pass}` for an enqueuer. Campaign and tenant ids match `[A-Za-z0-9_-]{1,64}` and recipient keys match `[A-Za-z0-9._@+=-]{1,135}`, so an id never contains `:`, which BullMQ forbids. BullMQ ignores an add whose id is still waiting or running, and jobs are removed as soon as they end, whether they succeeded or not, so an id blocks a duplicate only while its job is alive.
 
 ### Recipient states
 
@@ -164,7 +165,7 @@ do {
 } while (cursor !== undefined);
 ```
 
-A record holds the recipient key, never the phone number, so keep contact ids as keys and look the number up in your own data.
+A record holds the recipient key, never the phone number or business-scoped user id beyond the key, so keep contact ids as keys and look the number or user id up in your own data.
 
 ## Outcomes
 
@@ -192,7 +193,7 @@ When a send fails, the sender decides what to do from the error: `cloud-api` cla
 | 131031, 131037, 131042, 131045, 133010, 368, 100/33 | `halt-run` | the account or the phone-number id cannot send (`100/33` is code 100 with subcode 33) |
 | 131053 | `halt-run` | the header media cannot be fetched, and every recipient shares it |
 
-Every other code follows its category: `recipient` and `permanent` codes (131026, 131047, 131049, 131050 and the rest) fail the recipient, `transient` codes (1, 2, 131000, 131016, 131057, 133004) retry, `auth` and `template` codes halt the run, and `rate_limit` codes retry. An error that is not Meta's answer gives `delivery-unknown`: a `NetworkError` with `deliveryUnknown`, an `UnexpectedResponseError` and anything that is not a Myna error. A `ValidationError` (the recipient's template values break Meta's limits) fails the recipient without a request.
+Every other code follows its category: `recipient` and `permanent` codes (131026, 131030, 131047, 131049, 131050, 131062 and the rest) fail the recipient, `transient` codes (1, 2, 131000, 131016, 131057, 133004) retry, `auth` and `template` codes halt the run, and `rate_limit` codes retry. An error that is not Meta's answer gives `delivery-unknown`: a `NetworkError` with `deliveryUnknown`, an `UnexpectedResponseError` and anything that is not a Myna error. A `ValidationError` (the recipient's template values break Meta's limits) fails the recipient without a request.
 
 Three rules sit on top of the table:
 
@@ -454,8 +455,8 @@ The counters of a run attempt:
 - **Connections.** `RedisCampaignStore`, `RedisTokenBucket` and `BullMqCampaignQueue` each take `connection` as an ioredis connection, its options or a Redis URL. A connection you pass in stays yours: close it after `runner.close()`. One a class opened from options or a URL is closed by that class's `close()`: `runner.close()` closes the queue, and `store.close()` and `bucket.close()` close theirs. Leave the connection's `keyPrefix` unset and use each class's `prefix` instead; a connection with a `keyPrefix` is refused.
 - **`maxmemory-policy noeviction`.** Required, as BullMQ requires it. An evicted recipient record would let a resume send to that person again. Completed and cancelled campaigns expire on their own; do not rely on eviction to clear Redis.
 - **Keys.** Campaign keys are `{prefix}:{campaignId}:…`, with the default prefix `myna:campaigns`, plus `{prefix}:scheduled`, `{prefix}:active`, `{prefix}:message:{messageId}`, `{prefix}:parked:{messageId}` and the buckets, `{prefix}:bucket:number:{phoneNumberId}` and `{prefix}:bucket:tenant:{tenantId}` (a campaign id cannot be `scheduled`, `active`, `bucket`, `parked` or `message`). BullMQ keeps its own keys under its prefix and the queue name, `myna-campaigns` by default. Set `prefix` and `queueName` to share a Redis between applications. `purge` builds its key pattern from a checked id, so it can only match that campaign.
-- **Tokens never reach Redis.** A send job holds the campaign id, the run attempt, the recipient key, the recipient's phone number and its template values. The access token stays in your process.
-- **Personal data.** Recipient records hold the key, not the number. Use a contact id as the key; the default is the digits of `to`.
+- **Tokens never reach Redis.** A send job holds the campaign id, the run attempt, the recipient key, the recipient's `to` or `recipient`, whichever the row named, and its template values. The access token stays in your process.
+- **Personal data.** Recipient records hold the key, not the number or user id. Use a contact id as the key; the default is the digits of `to`, or `recipient` whole.
 - **Every process that sends** calls `run()`, with the same `bucket` and hooks. Processes that only create, control or read campaigns, or only call `applyStatus`, do not.
 - **Shutdown.** On SIGTERM, call `close`. It stops taking jobs, lets sends that have claimed their recipient finish, defers the other jobs, and closes the queue, all within `timeoutMs` (10 s by default). Another process, or this one after it restarts, carries on from the records.
 
@@ -472,7 +473,9 @@ process.on('SIGTERM', async () => {
 
 An audience is a count and a way to read the recipients from the start, because every pass reads it again. `audienceFromArray` serves an array. `audienceFromIterable` serves an iterable or an async iterable together with its `count`, a number or a function. Pass it a function that returns a fresh iterable, an async generator function for instance, so that every pass starts over. The runner's `audience` option is a function of the stored campaign, so the `audience` reference you stored with `create` (any JSON) reaches your resolver.
 
-A recipient is `to` (digits, optionally after a `+`), an optional `key`, and optional `header`, `body` and `buttons` values that replace the campaign's, field by field. A recipient that breaks the schema is recorded `skipped` with the reason `invalid_recipient`, a key that appears twice is sent to once, and a `count()` that differs from what the iterator yields does not stop the run from completing. An empty audience completes at once.
+A recipient is `to` or `recipient`, exactly one, plus an optional `key` and optional `header`, `body` and `buttons` values that replace the campaign's, field by field. `to` is a phone number (digits, optionally after a `+`); `recipient` is a business-scoped user id, whole, as a webhook gave it. A recipient that breaks the schema is recorded `skipped` with the reason `invalid_recipient`, a key that appears twice is sent to once, and a `count()` that differs from what the iterator yields does not stop the run from completing. An empty audience completes at once.
+
+Give each person one row. When you know both the phone number and the user id, send by phone: it keeps the user inside Meta's 30-day window, so later webhooks keep carrying the number (`sendTargetOf` in `@mynakit/webhooks` makes the same choice for a single message). Use a contact id as `key` either way, so neither reaches the store. One-tap, zero-tap and copy-code authentication templates need `to`: Meta refuses them by `recipient` with 131062, which fails that recipient and leaves the rest of the run alone. A Meta test number refuses every `recipient` with 131030.
 
 <!-- example: audiences -->
 ```ts
@@ -480,19 +483,25 @@ import { audienceFromIterable, type CampaignRecipient, CampaignRunner } from '@m
 
 interface Contact {
   id: string;
-  phone: string;
+  phone?: string;
+  userId?: string;
   firstName: string;
 }
 const segments: Record<string, Contact[]> = {
   'new-customers': [
     { id: 'ana', phone: '+15550001001', firstName: 'Ana' },
-    { id: 'ben', phone: '+15550001002', firstName: 'Ben' },
+    { id: 'ben', phone: '+15550001002', userId: 'US.8f3a2c1b', firstName: 'Ben' },
+    // Known only by the business-scoped user id a webhook carried.
+    { id: 'chloe', userId: 'US.5d7e9a04', firstName: 'Chloe' },
   ],
 };
 
 async function* recipientsOf(segment: string): AsyncGenerator<CampaignRecipient> {
   for (const contact of segments[segment] ?? []) {
-    yield { to: contact.phone, key: contact.id, body: [contact.firstName] };
+    const values = { key: contact.id, body: [contact.firstName] };
+    // The phone number when there is one: it keeps the user in Meta's 30-day window.
+    if (contact.phone !== undefined) yield { to: contact.phone, ...values };
+    else if (contact.userId !== undefined) yield { recipient: contact.userId, ...values };
   }
 }
 
@@ -506,8 +515,10 @@ const runner = new CampaignRunner({
   },
 });
 
-const audience = audienceFromIterable(() => recipientsOf('new-customers'), { count: 2 });
-for await (const recipient of audience) console.log(recipient.key, recipient.body);
+const audience = audienceFromIterable(() => recipientsOf('new-customers'), { count: 3 });
+for await (const recipient of audience) {
+  console.log(recipient.key, recipient.to ?? recipient.recipient, recipient.body);
+}
 ```
 
 ## Options

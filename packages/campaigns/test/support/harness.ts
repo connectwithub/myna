@@ -60,13 +60,16 @@ export interface Harness {
   close(): Promise<void>;
 }
 
+/** A recipient by phone number, with a key: what {@link recipient} gives. */
+export type PhoneRow = { to: string; key: string };
+
 /** Recipient `i`: `to` is `1555000` and `i` padded to 4 digits; the key is `r{i}`. */
-export function recipient(i: number): CampaignRecipient {
+export function recipient(i: number): PhoneRow {
   return { to: `1555000${String(i).padStart(4, '0')}`, key: `r${i}` };
 }
 
 /** Recipients `from` to `from + count - 1`. */
-export function recipients(count: number, from = 0): CampaignRecipient[] {
+export function recipients(count: number, from = 0): PhoneRow[] {
   return Array.from({ length: count }, (_, i) => recipient(from + i));
 }
 

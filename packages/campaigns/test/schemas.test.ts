@@ -1,4 +1,6 @@
+import type { SendTarget } from '@mynakit/cloud-api';
 import { describe, expect, expectTypeOf, it } from 'vitest';
+import type { z } from 'zod';
 import {
   type Campaign,
   type CampaignInput,
@@ -109,14 +111,87 @@ describe('CampaignRecipientSchema', () => {
 
   it('refuses keys that are too long, and numbers that are not phone numbers', () => {
     expect(
-      CampaignRecipientSchema.safeParse({ to: '15550001234', key: 'k'.repeat(129) }).success,
+      CampaignRecipientSchema.safeParse({ to: '15550001234', key: 'k'.repeat(136) }).success,
     ).toBe(false);
     expect(
-      CampaignRecipientSchema.safeParse({ to: '15550001234', key: 'k'.repeat(128) }).success,
+      CampaignRecipientSchema.safeParse({ to: '15550001234', key: 'k'.repeat(135) }).success,
     ).toBe(true);
     for (const to of ['', 'abc', '12345', '+1 555 000 1234']) {
       expect(CampaignRecipientSchema.safeParse({ to }).success, to).toBe(false);
     }
+  });
+
+  it('accepts a recipient by business-scoped user id or parent BSUID', () => {
+    for (const recipient of ['US.abc123', 'US.ENT.abc123', `US.${'a'.repeat(128)}`]) {
+      expect(CampaignRecipientSchema.parse({ recipient, key: 'contact-1' }), recipient).toEqual({
+        recipient,
+        key: 'contact-1',
+      });
+    }
+    expect(CampaignRecipientSchema.parse({ recipient: 'US.abc123' })).toEqual({
+      recipient: 'US.abc123',
+    });
+  });
+
+  it('refuses a malformed business-scoped user id', () => {
+    for (const recipient of [
+      '',
+      'abc123',
+      'us.abc123',
+      'USA.abc123',
+      'US-abc123',
+      'US.',
+      'US.abc_123',
+      'US.ent.abc123',
+      `US.${'a'.repeat(129)}`,
+      '15550001234',
+    ]) {
+      expect(CampaignRecipientSchema.safeParse({ recipient }).success, recipient).toBe(false);
+    }
+  });
+
+  it('refuses a recipient with neither to nor recipient, naming both fields', () => {
+    const result = CampaignRecipientSchema.safeParse({ key: 'contact-1' });
+    expect(result.success).toBe(false);
+    const issues = result.error?.issues ?? [];
+    expect(issues.map((i) => i.path)).toEqual([['to'], ['recipient']]);
+    for (const issue of issues) {
+      expect(issue.message).toBe(
+        'expected a phone number in to or a business-scoped user id in recipient',
+      );
+    }
+  });
+
+  it('refuses a recipient with both to and recipient, naming both fields', () => {
+    const result = CampaignRecipientSchema.safeParse({
+      to: '15550001234',
+      recipient: 'US.abc123',
+    });
+    expect(result.success).toBe(false);
+    const issues = result.error?.issues ?? [];
+    expect(issues.map((i) => i.path)).toEqual([['to'], ['recipient']]);
+    for (const issue of issues) {
+      expect(issue.message).toBe(
+        'expected to or recipient, not both: Meta would send to to and ignore recipient',
+      );
+    }
+  });
+
+  it('keeps its shape readable and extendable, though the refinement rules out pick', () => {
+    expect(Object.keys(CampaignRecipientSchema.shape)).toEqual([
+      'to',
+      'recipient',
+      'key',
+      'header',
+      'body',
+      'buttons',
+    ]);
+    const extended = CampaignRecipientSchema.extend({ segment: CampaignRecipientSchema.shape.key });
+    expect(extended.parse({ recipient: 'US.abc123', segment: 'new' })).toEqual({
+      recipient: 'US.abc123',
+      segment: 'new',
+    });
+    expect(() => CampaignRecipientSchema.pick({ to: true })).toThrow();
   });
 
   it('refuses button values without a type and an index', () => {
@@ -179,10 +254,36 @@ describe('StatusUpdateSchema', () => {
 
 describe('schema types', () => {
   it('describe the public types', () => {
-    expectTypeOf<CampaignRecipient>().toHaveProperty('to').toEqualTypeOf<string>();
+    expectTypeOf<CampaignRecipient['to']>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<CampaignRecipient['recipient']>().toEqualTypeOf<string | undefined>();
     expectTypeOf<CampaignInput['startAt']>().toEqualTypeOf<Date | number | undefined>();
     expectTypeOf<Campaign['startAt']>().toEqualTypeOf<number | undefined>();
     expectTypeOf<Campaign['template']>().toEqualTypeOf<CampaignTemplate>();
     expectTypeOf<StatusUpdate['timestamp']>().toEqualTypeOf<string | number>();
+  });
+});
+
+describe('CampaignRecipient', () => {
+  it("is cloud-api's send target with a key and template values", () => {
+    expectTypeOf<CampaignRecipient>().toExtend<SendTarget>();
+    expectTypeOf<CampaignRecipient>().toExtend<z.input<typeof CampaignRecipientSchema>>();
+    expectTypeOf({ to: '15550001234', key: 'a' }).toExtend<CampaignRecipient>();
+    expectTypeOf({ recipient: 'US.abc123', body: ['Ada'] }).toExtend<CampaignRecipient>();
+  });
+
+  it('takes exactly one of to and recipient', () => {
+    const byPhone: CampaignRecipient = { to: '15550001234' };
+    const byUserId: CampaignRecipient = { recipient: 'US.abc123', key: 'contact-1' };
+    // @ts-expect-error: both to and recipient
+    const both: CampaignRecipient = { to: '15550001234', recipient: 'US.abc123' };
+    // @ts-expect-error: neither to nor recipient
+    const neither: CampaignRecipient = { key: 'contact-1' };
+    // @ts-expect-error: neither to nor recipient, nothing else
+    const empty: CampaignRecipient = {};
+    expect(CampaignRecipientSchema.safeParse(byPhone).success).toBe(true);
+    expect(CampaignRecipientSchema.safeParse(byUserId).success).toBe(true);
+    for (const value of [both, neither, empty]) {
+      expect(CampaignRecipientSchema.safeParse(value).success).toBe(false);
+    }
   });
 });

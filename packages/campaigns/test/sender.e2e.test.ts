@@ -10,7 +10,6 @@ import {
   type Campaign,
   type CampaignErrorEvent,
   type CampaignHooks,
-  type CampaignRecipient,
   type CampaignRunnerOptions,
   classifyOutcome,
   type JobResult,
@@ -44,7 +43,7 @@ import {
   sentTo,
   startGraph,
 } from './support/fake-graph.js';
-import { recipients } from './support/harness.js';
+import { type PhoneRow, recipients } from './support/harness.js';
 import { waitFor } from './support/time.js';
 
 interface DriverOptions {
@@ -116,7 +115,7 @@ async function startDriver(options: DriverOptions = {}) {
   const outcomes: RecipientOutcomeEvent[] = [];
   const runChanges: RunChange[] = [];
   const requests: Array<{ at: number; to: string }> = [];
-  const audiences = new Map<string, ReadonlyArray<CampaignRecipient>>();
+  const audiences = new Map<string, ReadonlyArray<PhoneRow>>();
   const closing = new AbortController();
 
   const runnerOptions: Record<string, unknown> = {
@@ -229,7 +228,7 @@ async function startDriver(options: DriverOptions = {}) {
             campaignId: id,
             runAttempt,
             recipientKey: key,
-            to: (byKey.get(key) as CampaignRecipient).to,
+            to: (byKey.get(key) as PhoneRow).to,
           },
           resolved.maxAttempts,
         ),
@@ -259,7 +258,7 @@ async function startDriver(options: DriverOptions = {}) {
     readRun,
     async start(
       id: string,
-      list: ReadonlyArray<CampaignRecipient>,
+      list: ReadonlyArray<PhoneRow>,
       extra: { phoneNumberId?: string; tenantId?: string } = {},
     ): Promise<void> {
       audiences.set(id, list);
@@ -403,7 +402,7 @@ describe('rate-limit pauses', () => {
     async (maxAttempts) => {
       const d = await startDriver({ maxAttempts });
       const list = recipients(1000);
-      const fifth = list[4] as CampaignRecipient;
+      const fifth = list[4] as PhoneRow;
       d.graph.failNext(metaFailure(130_429, 429, 2), { when: sentTo(fifth.to) });
       await d.start('c1', list);
       await d.waitForStatus('c1', 'completed', 15_000);
@@ -493,7 +492,7 @@ describe('the pair limit', () => {
   it('retries only the recipient after 4^k seconds while the others keep going', async () => {
     const d = await startDriver({ throughput: 10 });
     const list = recipients(20);
-    const x = list[0] as CampaignRecipient;
+    const x = list[0] as PhoneRow;
     d.graph.failNext(metaFailure(131_056), { when: sentTo(x.to), times: 2 });
     await d.start('c1', list);
     await d.waitForStatus('c1', 'completed', 15_000);
@@ -519,9 +518,9 @@ describe('failures', () => {
     const d = await startDriver();
     const list = recipients(30);
     const refused = new Map([
-      [list[3] as CampaignRecipient, 131_047],
-      [list[7] as CampaignRecipient, 131_026],
-      [list[11] as CampaignRecipient, 131_049],
+      [list[3] as PhoneRow, 131_047],
+      [list[7] as PhoneRow, 131_026],
+      [list[11] as PhoneRow, 131_049],
     ]);
     for (const [r, code] of refused) d.graph.failNext(metaFailure(code), { when: sentTo(r.to) });
     await d.start('c1', list);
@@ -548,7 +547,7 @@ describe('failures', () => {
     async (code, status, category) => {
       const d = await startDriver();
       const list = recipients(1000);
-      const fifth = list[4] as CampaignRecipient;
+      const fifth = list[4] as PhoneRow;
       d.graph.failNext(metaFailure(code, status), { when: sentTo(fifth.to) });
       await d.start('c1', list);
       await d.waitForStatus('c1', 'halted');
@@ -579,7 +578,7 @@ describe('failures', () => {
     async (_name, failure) => {
       const d = await startDriver();
       const list = recipients(20);
-      const x = list[3] as CampaignRecipient;
+      const x = list[3] as PhoneRow;
       d.graph.failNext(failure, { when: sentTo(x.to) });
       await d.start('c1', list);
       await d.waitForStatus('c1', 'completed');
@@ -611,7 +610,7 @@ describe('failures', () => {
   it('retries a transient error after the backoff with one request per attempt', async () => {
     const d = await startDriver({ maxAttempts: 3 });
     const list = recipients(10);
-    const x = list[2] as CampaignRecipient;
+    const x = list[2] as PhoneRow;
     d.graph.failNext(metaFailure(131_000, 500), { when: sentTo(x.to) });
     await d.start('c1', list);
     await d.waitForStatus('c1', 'completed');
@@ -626,7 +625,7 @@ describe('failures', () => {
   it('records retries_exhausted when every attempt gets a transient error', async () => {
     const d = await startDriver({ maxAttempts: 2 });
     const list = recipients(5);
-    const x = list[1] as CampaignRecipient;
+    const x = list[1] as PhoneRow;
     d.graph.failNext(metaFailure(131_000, 500), { when: sentTo(x.to), times: 5 });
     await d.start('c1', list);
     await d.waitForStatus('c1', 'completed');
@@ -666,7 +665,7 @@ describe('the repeated-failure breaker', () => {
 describe('outcomes and hooks', () => {
   it("passes Meta's held_for_quality_assessment on in the outcome, and halts on its later 132015", async () => {
     const list = recipients(5);
-    const x = list[2] as CampaignRecipient;
+    const x = list[2] as PhoneRow;
     const d = await startDriver({
       fetch: async (url, init) => {
         const response = await fetch(url, init);
@@ -713,7 +712,7 @@ describe('outcomes and hooks', () => {
       },
     });
     const list = recipients(6);
-    d.graph.failNext(metaFailure(131_026), { when: sentTo((list[0] as CampaignRecipient).to) });
+    d.graph.failNext(metaFailure(131_026), { when: sentTo((list[0] as PhoneRow).to) });
     await d.start('c1', list);
     await d.waitForStatus('c1', 'completed');
     await d.queue.idle();

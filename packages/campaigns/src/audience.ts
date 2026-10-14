@@ -3,7 +3,7 @@
  * runner validates each one as it reads it, records one that fails
  * `CampaignRecipientSchema` as `skipped` (`invalid_recipient`) and goes on, so
  * one bad entry never stops a run. A recipient without a `key` is keyed by the
- * digits of its `to`.
+ * digits of its `to`, or by its `recipient`, whole.
  */
 import { MynaError } from '@mynakit/cloud-api';
 import type { Audience, CampaignRecipient } from './types.js';
