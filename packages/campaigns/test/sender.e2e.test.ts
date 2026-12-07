@@ -408,10 +408,13 @@ describe('rate-limit pauses', () => {
       await d.waitForStatus('c1', 'completed', 15_000);
 
       expect(d.statuses()).toEqual(['running', 'paused', 'running', 'completed']);
-      const pausedAt = (d.runChanges.find((c) => c.to === 'paused') as RunChange).at;
-      const during = acceptedTimes(d.graph).filter(
-        (t) => t >= pausedAt + 100 && t <= pausedAt + 2000,
-      );
+      // Requests in flight when the pause begins can be accepted well after it
+      // on a busy machine, so check when requests start, not when they are
+      // accepted. The run resumes at its own resumeAt.
+      const paused = d.runChanges.find((c) => c.to === 'paused') as RunChange;
+      const resumeAt = paused.run.resumeAt as number;
+      expect(resumeAt).toBeGreaterThan(paused.at + 100);
+      const during = d.requests.filter((r) => r.at >= paused.at + 100 && r.at < resumeAt);
       expect(during).toEqual([]);
       expect(requestsTo(d.graph, fifth.to)).toHaveLength(2);
       expect(acceptedTo(d.graph).filter((to) => to === fifth.to)).toHaveLength(1);
@@ -555,7 +558,9 @@ describe('failures', () => {
 
       const halt = d.runChanges.find((c) => c.to === 'halted') as RunChange;
       expect(halt.run.haltReason).toMatchObject({ kind: 'error', code, category });
-      expect(acceptedTimes(d.graph).filter((t) => t > halt.at + 200)).toEqual([]);
+      // In-flight requests can be accepted late on a busy machine, so check
+      // when requests start, not when they are accepted.
+      expect(d.requests.filter((r) => r.at > halt.at + 200)).toEqual([]);
       expect(await d.recordOf('c1', fifth.key as string)).toMatchObject({ state: 'retrying' });
       const before = d.graph.accepted.length;
       expect(before).toBeLessThan(1000);

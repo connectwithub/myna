@@ -429,21 +429,27 @@ describe('the send step', () => {
 
   it('doubles the pause with each pause in a row when Meta sends no Retry-After', async () => {
     const s = await setUp({ limiter: openLimiter });
-    const pauses: number[] = [];
+    // resumeAt and pausedAt come from two clock reads, so measure the pause
+    // from timestamps taken around the send instead.
+    const fromBefore: number[] = [];
+    const fromAfter: number[] = [];
     for (const i of [0, 1, 2]) {
       graph.failNext(metaFailure(130_429, 429), { when: sentTo(toOf(i)) });
+      const before = Date.now();
       await s.send(i, { check: async () => ({ proceed: true, run: await s.readRun() }) });
+      const after = Date.now();
       const run = await s.readRun();
-      pauses.push((run.resumeAt as number) - (run.pausedAt as number));
+      fromBefore.push((run.resumeAt as number) - before);
+      fromAfter.push((run.resumeAt as number) - after);
       await s.store.transitionRun('c1', {
         kind: 'end-limit-pause',
         resumeAt: run.resumeAt as number,
       });
     }
-    expect(pauses[0]).toBeGreaterThanOrEqual(1000);
-    expect(pauses[0]).toBeLessThan(1100);
-    expect(pauses[1]).toBeGreaterThanOrEqual(2000);
-    expect(pauses[2]).toBeGreaterThanOrEqual(4000);
+    expect(fromBefore[0]).toBeGreaterThanOrEqual(1000);
+    expect(fromAfter[0]).toBeLessThan(1100);
+    expect(fromBefore[1]).toBeGreaterThanOrEqual(2000);
+    expect(fromBefore[2]).toBeGreaterThanOrEqual(4000);
   });
 
   it('halts the run when its pauses in a row reach maxLimitPauses', async () => {
