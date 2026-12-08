@@ -63,12 +63,14 @@ jobs:
         env:
           # Tests that run a built CLI (dist/cli.js) fail instead of skipping without one.
           MYNA_REQUIRE_BUILD: '1'
+      # changeset publish creates an annotated tag per package, and git needs an identity for that.
+      - name: Set the git identity for the version tags
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
       - run: pnpm changeset publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: true
       - name: Push the version tags
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git push origin --tags
+        run: git push origin --tags
