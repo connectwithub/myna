@@ -1,7 +1,0 @@
----
-'@mynakit/webhooks': minor
----
-
-Events name users by business-scoped user id. Every message, status and preference event carries `user`, a `UserIdentity` with `key` (the business-scoped user id when Meta sent one, else the phone number), `userId`, `parentUserId`, `phone`, `username` and `profileName`, taken from the item and from its `contacts` entry. Status events carry that `contact` too, and `user` is `undefined` for a group. `identifyUser` builds a `UserIdentity`, and `sendTargetOf(user)` returns the `to` or `recipient` to answer with: the phone number first, so it stays inside the 30 days for which Meta shares it, else the user id. `message.system` carries `identityChange` for `user_changed_number` and `user_changed_user_id`, with the ids before and after the change. A new `phone_number.username` event covers the `business_username_updates` field. The deduplication key of `user.preference` now starts from the user id and falls back to the phone number.
-
-The simulator builds the same payloads: business-scoped user ids by default, derived from the phone number used, a `null` phone number for a user named by id alone, a `null` user id for the phone-number-only shape, and new `username`, `parentUserId` and `systemType` inputs. `sent`, `delivered` and `read` statuses list the recipient in `contacts`, and a send to a `recipient` through the fake Graph API gets statuses with `recipient_user_id` and no `recipient_id`. `batch()` merges changes only when they list the same contacts, so statuses to different recipients stay separate.

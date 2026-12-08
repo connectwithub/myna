@@ -1,6 +1,6 @@
 {
   "name": "@mynakit/webhooks",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "WhatsApp Cloud API webhooks: a framework-free router with signature checks, typed events and deduplicated dispatch, and a webhook simulator",
   "license": "MIT",
   "author": "Udbhav Bharti",

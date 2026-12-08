@@ -1,6 +1,6 @@
 {
   "name": "@mynakit/mcp",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "A Model Context Protocol server for one WhatsApp development number: typed send, template, media and account tools, simulated webhooks, a doctor check and a dry run, safe by default",
   "license": "MIT",
   "author": "Udbhav Bharti",

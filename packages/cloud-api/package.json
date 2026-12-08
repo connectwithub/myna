@@ -1,6 +1,6 @@
 {
   "name": "@mynakit/cloud-api",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Typed client for the WhatsApp Cloud API: messages, templates, media, webhooks types and typed errors",
   "license": "MIT",
   "author": "Udbhav Bharti",

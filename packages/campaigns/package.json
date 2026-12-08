@@ -1,6 +1,6 @@
 {
   "name": "@mynakit/campaigns",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Send one WhatsApp template to a large audience from any number of instances: per-recipient jobs on BullMQ, shared rate limits, error-driven retries, pause, resume and cancel, and progress from status webhooks",
   "license": "MIT",
   "author": "Udbhav Bharti",
