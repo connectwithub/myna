@@ -299,7 +299,7 @@ Protocol errors are only for an unknown tool, resource or prompt, an invalid pro
 
 ## Safety
 
-The server is meant to run next to a model that acts on text it reads, some of it written by people you do not know, so its safety holds without trusting the model, the annotations or the client. [ADR 0008](../../docs/adr/0008-mcp-safety-model.md) has the reasoning.
+The server is meant to run next to a model that acts on text it reads, some of it written by people you do not know, so its safety holds without trusting the model, the annotations or the client. [ADR 0008](https://github.com/connectwithub/myna/blob/main/docs/adr/0008-mcp-safety-model.md) has the reasoning.
 
 - **Explicit recipients.** Every send names its recipient in exactly one of `to` and `recipient`, and no default recipient exists anywhere in the configuration. A call that names neither is an error, not a send to someone, and one that names both is an error too, because Meta would send to `to` and ignore `recipient`. The server checks this itself, before the allow list, for input that did not pass through the schema.
 - **An allow list.** The check runs after the input schema and before cloud-api's validation or any request, on `to` against the phone entries and on `recipient` against the BSUID entries. A refusal is `recipient_not_allowed`: no request is made, and it does not count against the send window. See Configuration for the rules, and why a list that is set but empty stops the server.

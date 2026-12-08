@@ -4,7 +4,7 @@ TypeScript toolkit for building on the WhatsApp Cloud API. Typed, tested, and ho
 
 > Status: pre-release (0.x). APIs may change until the toolkit has carried a real application.
 
-[API reference](https://connectwithub.github.io/myna/) (published with the first release) · [Architecture](docs/architecture.md) · [Decision records](docs/adr/README.md)
+[API reference](https://connectwithub.github.io/myna/) · [Architecture](docs/architecture.md) · [Decision records](docs/adr/README.md)
 
 ## Packages
 
@@ -113,7 +113,7 @@ Myna is at 0.x and pre-release. Until the toolkit has carried a real application
 
 ## Docs
 
-- [API reference](https://connectwithub.github.io/myna/), generated from the source and published with the first release
+- [API reference](https://connectwithub.github.io/myna/), generated from the source
 - [Architecture](docs/architecture.md): how the packages fit, the data flow and the error model
 - [Decision records](docs/adr/README.md): why things are the way they are
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md)
